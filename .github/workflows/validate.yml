@@ -5,6 +5,7 @@ on:
     branches: [Devayan, updated-design, main]
   push:
     branches: [Devayan, updated-design, main]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
