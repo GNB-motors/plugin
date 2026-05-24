@@ -6,6 +6,7 @@ on:
   pull_request:
   schedule:
     - cron: '23 4 * * 1'  # Weekly Monday 04:23 UTC
+  workflow_dispatch:
 
 jobs:
   analyze:
