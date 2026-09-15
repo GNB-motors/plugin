@@ -2,6 +2,44 @@
 
 ---
 
+## [2026-09-15] — branch: feat/truck-logo (no version bump — 0.0.0.4 not yet submitted)
+
+### Replaced the mountain icon with a truck mark that matches the popup
+
+The old icon was a full-bleed blue square with a mountain glyph, gloss layer
+and halo ring. It filled the whole 128 canvas (the Chrome Web Store spec asks
+for a 96x96 mark inside 16px of transparent padding), so it read as a flat
+blue slab in the store and toolbar, and it didn't match the truck the popup
+titlebar already uses.
+
+#### scripts/logo.svg (rewritten), scripts/logo-16.svg (new), scripts/build-icons.cjs
+- `logo.svg` (48 and 128px): a 96x96 rounded tile in the popup accents
+  (`#3b82f6` → `#2563eb`) with 16px padding, carrying a white outline truck in
+  the titlebar's style. It's redrawn for icon sizes rather than scaled from
+  the popup: the popup's square cargo box scaled up read as a mug, not a truck.
+- `logo-16.svg` (16px toolbar): full-bleed tile with a solid truck. The padded
+  outline mark shrinks to a ~12px tile at 16px and its strokes stop reading.
+- `build-icons.cjs` picks the source per size.
+
+#### scripts/build-screenshots.cjs
+The promo tile draws `icon128.png` at 136px (was 104px with a 24px
+border-radius). The padding is now inside the PNG, so the visible tile stays
+~102px, and a border-radius would clip it. Gap and left padding reduced to
+keep the same visual spacing.
+
+#### Regenerated
+`public/icons/*`, `cws-promo-tile-440x280.png`, `cws-screenshot-dashboard.png`
+(seeded times only) and `extension-v0.0.0.4.zip`. The previous 0.0.0.4 zip is
+in history at `7b6526e`.
+
+#### Verification
+New zip differs from the previous 0.0.0.4 zip only in `icons/*.png`; every
+script, `manifest.json` and version are byte-identical. 277 tests / 2 skipped;
+lint clean; `check:manifest` passes. Icons checked at 16/48/128 on light and
+dark grounds.
+
+---
+
 ## [2026-09-10] — branch: main (no version bump — packaging + tooling only)
 
 ### Fixed the release pipeline that 0.0.0.4 exposed, and stopped it from drifting again
