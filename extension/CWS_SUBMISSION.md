@@ -125,6 +125,13 @@ track the UI instead of drifting. The earlier hand-drawn mockups had gone stale:
 they showed a logo, tagline and button the popup no longer has. Seeded demo data
 only — no real operator name or fleet id goes into a public listing asset.
 
+The icon comes from `scripts/logo.svg` (48 and 128px) and `scripts/logo-16.svg`
+(the simplified toolbar size). After editing either, run
+`node scripts/build-icons.cjs` to refresh `public/icons/`, then
+`npm run build:screenshots` so the promo tile picks the new icon up. Keep the
+16px of transparent padding in `logo.svg`: the Web Store spec is a 96×96 mark
+inside the 128 canvas.
+
 `screenshot-instructions.txt` documents the older manual route (Canva/Figma) and
 is kept only as a fallback.
 

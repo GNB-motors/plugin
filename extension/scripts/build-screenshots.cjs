@@ -222,8 +222,8 @@ function applyTile() {
     'height:280px',
     'display:flex',
     'align-items:center',
-    'gap:26px',
-    'padding:0 34px',
+    'gap:9px',
+    'padding:0 34px 0 17px',
     'box-sizing:border-box',
     'background:radial-gradient(520px 300px at 72% 30%, #1e3a8a 0%, #111c33 55%, #0b1120 100%)',
     'font-family:' + SANS,
@@ -232,9 +232,11 @@ function applyTile() {
 
   const icon = document.createElement('img');
   icon.src = '/icons/icon128.png';
-  icon.width = 104;
-  icon.height = 104;
-  icon.style.cssText = 'flex:none;border-radius:24px';
+  // icon128 carries 16px of transparent padding per side (CWS icon spec), so
+  // 136px here draws a ~102px tile; a border-radius would clip the padding.
+  icon.width = 136;
+  icon.height = 136;
+  icon.style.cssText = 'flex:none';
 
   const block = document.createElement('div');
   block.style.cssText = 'color:#ffffff;min-width:0';
