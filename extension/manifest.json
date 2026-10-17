@@ -7,7 +7,8 @@
   "host_permissions": ["https://api.app.gnbedge.in/*"],
   "optional_host_permissions": [
     "https://fleetedge.home.tatamotors/*",
-    "https://cvpauth.api.tatamotors/*"
+    "https://cvpauth.api.tatamotors/*",
+    "https://ialert.ashokleyland.com/*"
   ],
   "externally_connectable": {
     "matches": ["https://app.gnbedge.in/*", "https://main-frontend-wine.vercel.app/*"]
