@@ -147,10 +147,24 @@
     let token = null;
     let source = null;
     try {
-      const req = new Request(args[0], args[1]);
-      url = req.url;
-      token = req.headers.get('token');
-      source = req.headers.get('source');
+      // Read the url + headers WITHOUT constructing a Request from args[0]:
+      // `new Request(existingRequest)` transfers (disturbs) the original's body
+      // stream, so the real fetch below would then send a body-less request and
+      // the page's own POST would break. Headers never carry the body, so we
+      // read them directly.
+      const input = args[0];
+      const init = args[1] || {};
+      if (input instanceof Request) {
+        url = input.url;
+        const headers = init.headers ? new Headers(init.headers) : input.headers;
+        token = headers.get('token');
+        source = headers.get('source');
+      } else {
+        url = typeof input === 'string' ? input : String(input);
+        const headers = new Headers(init.headers || {});
+        token = headers.get('token');
+        source = headers.get('source');
+      }
     } catch {
       // unparseable request — fall through to the original fetch
     }

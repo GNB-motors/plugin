@@ -136,6 +136,22 @@ describe('wheelseyeSessionSpy (real module)', () => {
     expect(posted).toHaveLength(1);
     expect(posted[0].data).toEqual({ type: 'WHEELSEYE_INTERCEPT', token: 'LOGIN-TOK', oId: '778899' });
   });
+
+  it('does NOT disturb a Request body passed to fetch (the page POST survives)', async () => {
+    const { sandbox, posted } = buildSandbox({ fetchOk: true });
+    const req = new Request(DATA_URL, {
+      method: 'POST',
+      body: JSON.stringify({ a: 1 }),
+      headers: { token: 'HDR-TOK', source: 'OPERATOR_WEB' },
+    });
+    await sandbox.window.fetch(req);
+    await flush();
+    // Headers were still read (token captured) …
+    expect(posted).toHaveLength(1);
+    expect(posted[0].data.token).toBe('HDR-TOK');
+    // … but the body was NOT consumed, so the real request still carries it.
+    expect(req.bodyUsed).toBe(false);
+  });
 });
 
 // ─── Reader (ISOLATED world) ─────────────────────────────────────────────────
@@ -162,7 +178,7 @@ describe('wheelseyeSessionReader (real module)', () => {
         sendMessage: async (m) => {
           if (m.type === 'WHEELSEYE_TAB_READY') return { success: true };
           sent.push(m);
-          return typeof reply === 'function' ? reply() : reply;
+          return reply;
         },
         onMessage: { addListener: (fn) => (onRuntimeMessage = fn) },
       },
