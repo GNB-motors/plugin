@@ -31,6 +31,14 @@ import {
   refreshIalertStatus,
   unlinkIalert,
 } from './ialertLink.js';
+import {
+  connectWheelseye,
+  trackWheelseyeTab,
+  untrackWheelseyeTab,
+  linkWheelseyeSession,
+  refreshWheelseyeStatus,
+  unlinkWheelseye,
+} from './wheelseyeLink.js';
 import { getStorage, setStorage, removeStorage } from './utils.js';
 import { getLogs, clearLogs, createLogger } from './logger.js';
 import { login, logout, isAuthenticated, backendFetch, fetchStatus } from './backendApi.js';
@@ -50,6 +58,7 @@ import { config } from './config.js';
 const logger = createLogger('ServiceWorker');
 const tlog = createLayerLogger(LAYERS.MESSAGE);
 const ialertTel = createLayerLogger(LAYERS.IALERT);
+const wheelseyeTel = createLayerLogger(LAYERS.WHEELSEYE);
 const taskTel = createLayerLogger(LAYERS.TASK);
 
 // ─── Status Deduplication ────────────────────────────────────────────────────
@@ -181,11 +190,16 @@ function isSenderFrom(sender, origin) {
   }
 }
 const isIalertSender = (sender) => isSenderFrom(sender, 'https://ialert.ashokleyland.com');
+const isWheelseyeSender = (sender) => isSenderFrom(sender, 'https://wheelseye.com');
 const isFleetEdgeSender = (sender) => isSenderFrom(sender, 'https://fleetedge.home.tatamotors');
 
 // A closed tab can no longer be asked for an iALERT session.
 chrome.tabs.onRemoved.addListener((tabId) => {
   untrackIalertTab(tabId).catch(() => {});
+});
+// A closed tab can no longer be asked for a WheelsEye session.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  untrackWheelseyeTab(tabId).catch(() => {});
 });
 
 async function handleMessage(message, sender) {
@@ -417,6 +431,63 @@ async function handleMessage(message, sender) {
       return unlinkIalert(message.accountId || null);
     }
 
+    // ─── WheelsEye Connection ───────────────────────────────────────────
+
+    case 'WHEELSEYE_SESSION_CAPTURED': {
+      if (sender.id !== chrome.runtime.id) {
+        wheelseyeTel.warn('WHEELSEYE_SESSION_CAPTURED rejected: wrong sender id');
+        return { success: false, error: 'Invalid sender' };
+      }
+      if (!isWheelseyeSender(sender)) {
+        wheelseyeTel.warn('WHEELSEYE_SESSION_CAPTURED rejected: wrong origin');
+        return { success: false, error: 'Invalid origin' };
+      }
+      tlog.info('WheelsEye session captured');
+      const linked = await linkWheelseyeSession(message.session);
+      if (linked.success) {
+        try {
+          chrome.notifications.create('gnb-wheelseye-linked', {
+            type: 'basic',
+            iconUrl: 'icons/icon48.png',
+            title: 'WheelsEye connected',
+            message:
+              'GNB Edge is now receiving your WheelsEye vehicles. When the extension shows Reconnect needed, open WheelsEye again.',
+          });
+        } catch {
+          // notifications are a convenience only
+        }
+      }
+      return linked;
+    }
+
+    case 'WHEELSEYE_TAB_READY': {
+      if (sender.id !== chrome.runtime.id || !isWheelseyeSender(sender)) {
+        return { success: false, error: 'Invalid sender' };
+      }
+      await trackWheelseyeTab(sender.tab?.id);
+      return { success: true };
+    }
+
+    case 'WHEELSEYE_ENABLE': {
+      tlog.info('WheelsEye connect requested');
+      return connectWheelseye();
+    }
+
+    case 'WHEELSEYE_STATUS': {
+      const status = await refreshWheelseyeStatus();
+      return {
+        enabled: true,
+        accounts: status.accounts || [],
+        error: status.success ? null : status.error,
+        errorStatus: status.success ? null : status.errorStatus,
+      };
+    }
+
+    case 'WHEELSEYE_UNLINK': {
+      tlog.info('WheelsEye unlink requested');
+      return unlinkWheelseye(message.accountId || null);
+    }
+
     // ─── Trigger backend processing (optional manual trigger) ──────────
 
     case 'TRIGGER_PROCESS': {
@@ -492,6 +563,9 @@ async function handleMessage(message, sender) {
         // iALERT: link metadata + cached account rows belong to this GNB user.
         'ialertMeta',
         'ialertAccounts',
+        // WheelsEye: same — per-GNB-user link metadata + cached account rows.
+        'wheelseyeMeta',
+        'wheelseyeAccounts',
       ]);
       // G-3: Explicitly clear badge text (disconnectFleetEdge may not run if backend
       // call fails, so we force-clear here).
