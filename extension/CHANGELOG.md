@@ -2,6 +2,18 @@
 
 ---
 
+## [2026-12-02] — branch: feat/wheelseye-provider (no manifest version bump)
+
+### Added WheelsEye telematics support
+
+- **Third provider** after FleetEdge and iALERT. Capture scripts declared for `wheelseye.com` — a MAIN-world spy and an ISOLATED-world reader — read the opaque `token` request header and the account id (`oId`, from the login response), link them to the backend, and light up matching registrations already in the fleet. No VIN (registration-only match), no refresh (the token is opaque with no refresh endpoint — a rejected token goes NEEDS_REAUTH and the user reconnects).
+- **Consent gate.** A WheelsEye sign-in auto-links ONLY when the user pressed **Connect** within the last 10 minutes — a short-lived `wheelseyeConnectPending` flag in `chrome.storage.session`, armed by `connectWheelseye()` and checked by the background's `WHEELSEYE_SESSION_CAPTURED` handler. A sign-in nobody asked to connect is ignored silently: no token is shipped, no banner is shown. (Addresses the review's consent-gap finding.)
+- **Spy hardening.** A token is emitted only for an allow-listed `wheelseye.com` API path, only after a 2xx, and — for a non-login call — only with the corroborating `source: OPERATOR_WEB` header; `postMessage` targetOrigin is locked to the page origin. A page script cannot forge an upload.
+- **Tests.** New `background/__tests__/wheelseyeLink.test.js` (link / status / unlink / connect branches, tab tracking, the consent flag) and `content/__tests__/wheelseyeSession.test.js` (spy allow-list / 2xx / OPERATOR_WEB / login extraction, reader auto-link + consent-silent). Suite now 401 passing; background coverage back over the 80% lines / 85% functions gate.
+- **Scope.** No new `chrome.*` permissions, no manifest version bump, no remote code. Popup gains a WheelsEye section mirroring the iALERT one.
+
+---
+
 ## [2026-10-31] — branch: feat/popup-design-v2 (no version bump — presentation only)
 
 ### Popup design v2: gradient brand, glass surfaces, a real dark theme

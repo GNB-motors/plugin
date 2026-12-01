@@ -1,0 +1,327 @@
+/**
+ * WheelsEye Link Tests
+ * ═══════════════════════════════════════════════════════
+ * Covers wheelseyeLink.js: link / status / unlink / open, tab tracking, the
+ * consent-gate flag, and connectWheelseye's three branches. The consent gate
+ * (connectPendingFresh / clearConnectPending) is the guard that stops a
+ * WheelsEye sign-in nobody asked to connect from auto-shipping its token.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+describe('wheelseyeLink', () => {
+  let store = {};
+  let session = {};
+  let fetchMock;
+
+  const makeChrome = () => ({
+    storage: {
+      local: {
+        get: vi.fn((keys) => {
+          const result = {};
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => {
+            if (k in store) result[k] = store[k];
+          });
+          return Promise.resolve(result);
+        }),
+        set: vi.fn((data) => {
+          Object.assign(store, data);
+          return Promise.resolve();
+        }),
+        remove: vi.fn((keys) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete store[k]);
+          return Promise.resolve();
+        }),
+      },
+    },
+    tabs: {
+      create: vi.fn(() => Promise.resolve({ id: 99 })),
+      sendMessage: vi.fn(() => Promise.resolve(null)),
+      update: vi.fn(() => Promise.resolve({})),
+      get: vi.fn((id) => Promise.resolve({ id, windowId: 7 })),
+    },
+    windows: { update: vi.fn(() => Promise.resolve({})) },
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+    store = { authToken: 'test-jwt-token' };
+    session = {};
+    fetchMock = null;
+    vi.stubGlobal('chrome', makeChrome());
+    chrome.storage.session = {
+      get: vi.fn((keys) =>
+        Promise.resolve(
+          Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in session).map((k) => [k, session[k]]))
+        )
+      ),
+      set: vi.fn((data) => {
+        Object.assign(session, data);
+        return Promise.resolve();
+      }),
+      remove: vi.fn((keys) => {
+        (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete session[k]);
+        return Promise.resolve();
+      }),
+    };
+  });
+
+  afterEach(() => {
+    vi.resetModules();
+  });
+
+  async function setup() {
+    vi.doMock('../logger.js', () => ({
+      createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+    }));
+    vi.doMock('../config.js', () => ({
+      config: { BACKEND_BASE_URL: 'http://localhost:3000', API_PREFIX: '/api/extension' },
+    }));
+    vi.doMock('../telemetry.js', () => ({
+      createLayerLogger: () => ({
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        perfStart: vi.fn(),
+        perfEnd: vi.fn(),
+      }),
+      LAYERS: { WHEELSEYE: 'WHEELSEYE' },
+    }));
+    if (fetchMock) vi.stubGlobal('fetch', fetchMock);
+    return import('../wheelseyeLink.js');
+  }
+
+  const okJson = (data) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data }) });
+  const errJson = (status, body) =>
+    Promise.resolve({ ok: false, status, headers: { get: () => null }, json: () => Promise.resolve(body) });
+
+  // ── linkWheelseyeSession ──────────────────────────────────────────────────
+  describe('linkWheelseyeSession', () => {
+    it('POSTs {token, oId}, stores oId only, returns accountId', async () => {
+      let captured = null;
+      fetchMock = vi.fn((url, opts) => {
+        if (url.includes('/wheelseye/link-token')) captured = JSON.parse(opts.body);
+        return okJson({ accountId: 'acc-1' });
+      });
+      const mod = await setup();
+
+      const result = await mod.linkWheelseyeSession({ token: 'secret-tok', oId: 'o-42' });
+
+      expect(result).toEqual({ success: true, accountId: 'acc-1' });
+      expect(captured).toEqual({ token: 'secret-tok', oId: 'o-42' });
+      expect(store.wheelseyeMeta).toEqual({ oId: 'o-42' });
+      // No token is ever persisted.
+      const allValues = Object.values(store).flatMap((v) =>
+        v && typeof v === 'object' ? Object.values(v) : [v]
+      );
+      expect(allValues).not.toContain('secret-tok');
+    });
+
+    it('rejects an incomplete session without calling the backend', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-1' }));
+      const mod = await setup();
+
+      const result = await mod.linkWheelseyeSession({ token: 'tok', oId: null });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/incomplete/i);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('surfaces the backend error message and code', async () => {
+      fetchMock = vi.fn(() => errJson(400, { message: 'WheelsEye rejected the sign-in', code: 'WHEELSEYE_BAD' }));
+      const mod = await setup();
+
+      const result = await mod.linkWheelseyeSession({ token: 'tok', oId: 'o-1' });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('WheelsEye rejected the sign-in');
+      expect(result.code).toBe('WHEELSEYE_BAD');
+    });
+  });
+
+  // ── refreshWheelseyeStatus ────────────────────────────────────────────────
+  describe('refreshWheelseyeStatus', () => {
+    it('caches and returns the accounts on success', async () => {
+      fetchMock = vi.fn(() => okJson([{ accountId: 'a1' }, { accountId: 'a2' }]));
+      const mod = await setup();
+
+      const result = await mod.refreshWheelseyeStatus();
+
+      expect(result.success).toBe(true);
+      expect(result.accounts).toHaveLength(2);
+      expect(store.wheelseyeAccounts).toHaveLength(2);
+    });
+
+    it('falls back to cached accounts and reports errorStatus on failure', async () => {
+      store.wheelseyeAccounts = [{ accountId: 'cached' }];
+      fetchMock = vi.fn(() => errJson(500, { message: 'down' }));
+      const mod = await setup();
+
+      const result = await mod.refreshWheelseyeStatus();
+
+      expect(result.success).toBe(false);
+      expect(result.errorStatus).toBe(500);
+      expect(result.accounts).toEqual([{ accountId: 'cached' }]);
+    });
+  });
+
+  // ── unlinkWheelseye ───────────────────────────────────────────────────────
+  describe('unlinkWheelseye', () => {
+    it('unlinks one account without clearing local meta/accounts', async () => {
+      store.wheelseyeMeta = { oId: 'o-1' };
+      store.wheelseyeAccounts = [{ accountId: 'acc-1' }];
+      let calledUrl = null;
+      let calledBody;
+      fetchMock = vi.fn((url, opts) => {
+        calledUrl = url;
+        calledBody = opts.body;
+        return okJson({});
+      });
+      const mod = await setup();
+
+      const result = await mod.unlinkWheelseye('acc-1');
+
+      expect(result.success).toBe(true);
+      expect(calledUrl).toContain('/wheelseye/unlink/acc-1');
+      expect(calledBody).toBeUndefined();
+      // Single-account unlink leaves local state alone.
+      expect(store.wheelseyeMeta).toEqual({ oId: 'o-1' });
+      expect(store.wheelseyeAccounts).toEqual([{ accountId: 'acc-1' }]);
+    });
+
+    it('unlinks all and clears local meta + accounts', async () => {
+      store.wheelseyeMeta = { oId: 'o-1' };
+      store.wheelseyeAccounts = [{ accountId: 'acc-1' }];
+      let calledBody = null;
+      fetchMock = vi.fn((url, opts) => {
+        calledBody = JSON.parse(opts.body);
+        return okJson({});
+      });
+      const mod = await setup();
+
+      const result = await mod.unlinkWheelseye();
+
+      expect(result.success).toBe(true);
+      expect(calledBody).toEqual({ all: true });
+      expect(store.wheelseyeMeta).toBeNull();
+      expect(store.wheelseyeAccounts).toEqual([]);
+    });
+
+    it('surfaces an unlink error', async () => {
+      fetchMock = vi.fn(() => errJson(500, { message: 'boom' }));
+      const mod = await setup();
+
+      const result = await mod.unlinkWheelseye('acc-1');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('boom');
+    });
+  });
+
+  // ── openWheelseyeForSignIn ────────────────────────────────────────────────
+  describe('openWheelseyeForSignIn', () => {
+    it('opens a WheelsEye tab', async () => {
+      const mod = await setup();
+      const result = await mod.openWheelseyeForSignIn();
+      expect(result.success).toBe(true);
+      expect(chrome.tabs.create).toHaveBeenCalledWith({ url: 'https://wheelseye.com/' });
+    });
+
+    it('reports a failure to open', async () => {
+      const mod = await setup();
+      chrome.tabs.create.mockRejectedValueOnce(new Error('no tabs'));
+      const result = await mod.openWheelseyeForSignIn();
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('no tabs');
+    });
+  });
+
+  // ── tab tracking ──────────────────────────────────────────────────────────
+  describe('tab tracking', () => {
+    it('tracks, de-duplicates and caps at 10; untracks', async () => {
+      const mod = await setup();
+      await mod.trackWheelseyeTab('not-an-int'); // ignored
+      for (let i = 1; i <= 12; i += 1) await mod.trackWheelseyeTab(i);
+      await mod.trackWheelseyeTab(5); // move 5 to the end, no dupe
+
+      const ids = session.wheelseyeTabIds;
+      expect(ids).toHaveLength(10);
+      expect(ids.filter((x) => x === 5)).toHaveLength(1);
+      expect(ids[ids.length - 1]).toBe(5);
+
+      await mod.untrackWheelseyeTab(5);
+      expect(session.wheelseyeTabIds).not.toContain(5);
+    });
+  });
+
+  // ── consent gate ──────────────────────────────────────────────────────────
+  describe('consent gate', () => {
+    it('is not fresh until Connect arms it, and clears', async () => {
+      const mod = await setup();
+      expect(await mod.connectPendingFresh()).toBe(false);
+
+      // connectWheelseye arms it (no tabs → opens WheelsEye).
+      await mod.connectWheelseye();
+      expect(await mod.connectPendingFresh()).toBe(true);
+
+      await mod.clearConnectPending();
+      expect(await mod.connectPendingFresh()).toBe(false);
+    });
+
+    it('expires after the TTL', async () => {
+      const mod = await setup();
+      // Stamp a Connect from 11 minutes ago.
+      session.wheelseyeConnectPending = Date.now() - 11 * 60 * 1000;
+      expect(await mod.connectPendingFresh()).toBe(false);
+    });
+  });
+
+  // ── connectWheelseye branches ─────────────────────────────────────────────
+  describe('connectWheelseye', () => {
+    it('links directly when a tracked tab already holds a full session', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      chrome.tabs.sendMessage = vi.fn((tabId, msg) => {
+        if (msg.type === 'READ_WHEELSEYE_SESSION') {
+          return Promise.resolve({ session: { token: 't', oId: 'o' } });
+        }
+        return Promise.resolve(null);
+      });
+
+      const result = await mod.connectWheelseye();
+
+      expect(result).toMatchObject({ success: true, state: 'LINKED', accountId: 'acc-9' });
+    });
+
+    it('waits on an open-but-signed-out tab', async () => {
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      chrome.tabs.sendMessage = vi.fn((tabId, msg) => {
+        if (msg.type === 'READ_WHEELSEYE_SESSION') {
+          return Promise.resolve({ session: { token: 't', oId: null } }); // incomplete
+        }
+        return Promise.resolve(null);
+      });
+
+      const result = await mod.connectWheelseye();
+
+      expect(result).toMatchObject({ success: true, state: 'WAITING', tab: 'focused' });
+      expect(chrome.windows.update).toHaveBeenCalled();
+    });
+
+    it('opens WheelsEye when no usable tab exists, and drops a stale tab', async () => {
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      chrome.tabs.sendMessage = vi.fn(() => Promise.reject(new Error('tab gone')));
+
+      const result = await mod.connectWheelseye();
+
+      expect(result).toMatchObject({ success: true, state: 'WAITING', tab: 'opened' });
+      expect(chrome.tabs.create).toHaveBeenCalled();
+      expect(session.wheelseyeTabIds || []).not.toContain(5); // stale tab untracked
+    });
+  });
+});

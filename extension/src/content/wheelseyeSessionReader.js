@@ -12,11 +12,7 @@
  */
 
 import { showGnbBanner } from './gnbBanner.js';
-import {
-  wheelseyeConnectingBanner,
-  wheelseyeLinkedBanner,
-  wheelseyeFailureBanner,
-} from '../shared/linkBanners.js';
+import { wheelseyeLinkedBanner, wheelseyeFailureBanner } from '../shared/linkBanners.js';
 
 const WHEELSEYE_ORIGIN = 'https://wheelseye.com';
 
@@ -57,13 +53,15 @@ window.addEventListener('message', (event) => {
  * The background answers with linkWheelseyeSession()'s result (never a token).
  */
 async function forwardSession(session) {
-  showGnbBanner(wheelseyeConnectingBanner());
   let result;
   try {
     result = await chrome.runtime.sendMessage({ type: 'WHEELSEYE_SESSION_CAPTURED', session });
   } catch (err) {
     result = { success: false, error: err?.message || 'GNB Edge is not responding' };
   }
+  // No Connect pending: the background declined to link this sign-in. Stay
+  // silent — the user didn't ask to connect it, so don't show a banner.
+  if (result?.skipped) return;
   if (result?.success) showGnbBanner(wheelseyeLinkedBanner());
   else showGnbBanner(wheelseyeFailureBanner(result));
 }

@@ -191,6 +191,45 @@ export async function untrackWheelseyeTab(tabId) {
   if (ids.includes(tabId)) await setTrackedWheelseyeTabs(ids.filter((id) => id !== tabId));
 }
 
+// ── Consent gate ──────────────────────────────────────────────────────────
+// A WheelsEye sign-in forwards its own session (wheelseyeSessionReader →
+// WHEELSEYE_SESSION_CAPTURED). That auto-link must fire ONLY when the user asked
+// for it — i.e. pressed "Connect" within the last few minutes. connectWheelseye()
+// arms this short-lived flag; the background's SESSION_CAPTURED handler checks it
+// and ignores any sign-in not preceded by a Connect, so a staff member signing
+// into their own WheelsEye account never silently ships that token to GNB.
+// Stored in chrome.storage.session (ephemeral, cleared on browser restart); the
+// value is a timestamp, never a token.
+const WHEELSEYE_CONNECT_PENDING_KEY = 'wheelseyeConnectPending';
+const WHEELSEYE_CONNECT_PENDING_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+async function setConnectPending() {
+  try {
+    await chrome.storage.session.set({ [WHEELSEYE_CONNECT_PENDING_KEY]: Date.now() });
+  } catch {
+    // session storage unavailable: auto-link simply won't fire (safe default)
+  }
+}
+
+/** True iff Connect was pressed within the TTL — the only window auto-link may use. */
+export async function connectPendingFresh() {
+  try {
+    const store = await chrome.storage.session.get([WHEELSEYE_CONNECT_PENDING_KEY]);
+    const at = store[WHEELSEYE_CONNECT_PENDING_KEY];
+    return typeof at === 'number' && Date.now() - at < WHEELSEYE_CONNECT_PENDING_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearConnectPending() {
+  try {
+    await chrome.storage.session.remove(WHEELSEYE_CONNECT_PENDING_KEY);
+  } catch {
+    // best effort: the flag self-expires after the TTL regardless
+  }
+}
+
 async function sendBanner(tabId, banner) {
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'GNB_BANNER', banner });
@@ -218,6 +257,9 @@ async function focusTab(tabId) {
  *                     tab?: 'focused'|'opened', accountId?: string, error?: string }>}
  */
 export async function connectWheelseye() {
+  // Arm the consent window: from here, a WheelsEye sign-in may auto-link for a
+  // few minutes. Pressing Connect is the user's explicit "yes".
+  await setConnectPending();
   const ids = (await getTrackedWheelseyeTabs()).slice().reverse(); // newest first
   let waitingTab = null;
   for (const tabId of ids) {
