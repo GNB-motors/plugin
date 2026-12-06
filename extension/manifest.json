@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "gnbedge",
-  "version": "0.0.0.7",
+  "version": "0.0.0.8",
   "description": "Connects to your fleet telematics provider and audits fuel consumption tasks through your organization backend.",
   "permissions": [
     "storage",
@@ -14,7 +14,8 @@
   ],
   "optional_host_permissions": [
     "https://fleetedge.home.tatamotors/*",
-    "https://cvpauth.api.tatamotors/*"
+    "https://cvpauth.api.tatamotors/*",
+    "https://ekhanij.mp.gov.in/*"
   ],
   "externally_connectable": {
     "matches": [

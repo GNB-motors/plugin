@@ -231,3 +231,105 @@ export default function IalertSection({ showToast, confirm, style }) {
     </section>
   );
 }
+
+/** The optional host permission the eKhanij autopilot needs at runtime. */
+const EKHANIJ_ORIGIN = 'https://ekhanij.mp.gov.in/*';
+
+/**
+ * eKhanij autopilot (MP eTP) — the popup switch for the optional portal
+ * permission.
+ *
+ * Chrome only grants an optional host permission from a user gesture, so the
+ * request happens here in the popup — the same pattern the FleetEdge connect
+ * button uses. The background service worker only ever hears "on" / "off";
+ * it never asks for a permission by itself.
+ *
+ * @param {{ showToast: (msg: string, kind?: string) => void }} props
+ */
+export function EtpAutopilotToggle({ showToast, style }) {
+  const [status, setStatus] = useState({
+    enabled: false,
+    permissionGranted: false,
+    state: 'LOGGED_OUT',
+    loading: true,
+  });
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'ETP_AUTOPILOT_STATUS' });
+      setStatus({ ...(res || {}), loading: false });
+    } catch {
+      setStatus((s) => ({ ...s, loading: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const toggle = async (next) => {
+    setBusy(true);
+    try {
+      if (next) {
+        const granted = await chrome.permissions.request({ origins: [EKHANIJ_ORIGIN] });
+        if (!granted) {
+          showToast('Permission denied — GNB Edge needs access to the eKhanij portal', 'err');
+          await refresh();
+          return;
+        }
+      }
+      const res = await chrome.runtime.sendMessage({ type: 'ETP_AUTOPILOT_SET', enabled: next });
+      setStatus({ ...(res || {}), loading: false });
+      showToast(
+        next ? 'eKhanij autopilot is on' : 'eKhanij autopilot is off',
+        'ok'
+      );
+    } catch (err) {
+      showToast(err.message || 'Could not change the eKhanij autopilot', 'err');
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let sub = 'Off — GNB Edge cannot read the MP eKhanij portal on this PC';
+  if (status.loading) sub = 'Checking…';
+  else if (status.enabled && !status.permissionGranted) {
+    sub = 'Access to eKhanij was withdrawn — switch it off and on again';
+  } else if (status.enabled && status.state === 'LOGGED_IN') {
+    sub = 'On — signed in to eKhanij on this PC';
+  } else if (status.enabled) {
+    sub = 'On — open eKhanij in a tab and sign in';
+  }
+
+  return (
+    <section className="prov" aria-labelledby="prov-etp" style={style}>
+      <header className="prov-head">
+        <span className="prov-logo prov-logo--tata" aria-hidden="true">
+          MP
+        </span>
+        <div className="prov-title">
+          <div className="prov-name" id="prov-etp">
+            eKhanij autopilot
+          </div>
+          <div className="prov-sub">{sub}</div>
+        </div>
+      </header>
+      <div className="prov-foot">
+        <label
+          className="prov-foot-note"
+          style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}
+        >
+          <input
+            type="checkbox"
+            checked={status.enabled}
+            disabled={busy || status.loading}
+            onChange={(e) => toggle(e.target.checked)}
+          />
+          <span>Let GNB Edge read eTP passes from the MP eKhanij portal</span>
+        </label>
+      </div>
+    </section>
+  );
+}
