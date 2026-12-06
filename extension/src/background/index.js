@@ -32,6 +32,7 @@ import {
   unlinkIalert,
 } from './ialertLink.js';
 import { getStorage, setStorage, removeStorage } from './utils.js';
+import { etpTick, getAutopilotStatus, setAutopilotEnabled } from './etp/index.js';
 import { getLogs, clearLogs, createLogger } from './logger.js';
 import { login, logout, isAuthenticated, backendFetch, fetchStatus } from './backendApi.js';
 import {
@@ -112,6 +113,30 @@ chrome.alarms.create('statusPoll', {
   periodInMinutes: _pollPeriodMinutes,
 });
 
+// ─── eTP autopilot (MP eKhanij) ─────────────────────────────────────────────
+// The eKhanij side of the papers layer: every tick we tell the server
+// whether this PC is signed in to eKhanij, and we run at most one job
+// (verify / extend) that the server hands us. The period tightens to one
+// minute while a job is waiting and follows the server's `pollSeconds`
+// otherwise.
+const ETP_ALARM_NAME = 'etp-autopilot';
+let _etpAlarmMinutes = 2;
+
+function scheduleEtpAlarm(minutes) {
+  const clamped = Math.min(5, Math.max(1, Math.round(Number(minutes) || 1)));
+  if (clamped === _etpAlarmMinutes) return;
+  _etpAlarmMinutes = clamped;
+  chrome.alarms.create(ETP_ALARM_NAME, {
+    delayInMinutes: 1,
+    periodInMinutes: clamped,
+  });
+}
+
+chrome.alarms.create(ETP_ALARM_NAME, {
+  delayInMinutes: 1,
+  periodInMinutes: _etpAlarmMinutes,
+});
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'statusPoll') {
     try {
@@ -121,6 +146,17 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       }
     } catch {
       // Silently ignore — will retry next cycle
+    }
+  }
+
+  if (alarm.name === ETP_ALARM_NAME) {
+    try {
+      const res = await etpTick();
+      if (res?.skipped) return;
+      if (res?.job?.ran) scheduleEtpAlarm(1);
+      else if (res?.pollSeconds) scheduleEtpAlarm(res.pollSeconds / 60);
+    } catch (err) {
+      logger.warn(`eTP autopilot tick failed: ${err.message}`);
     }
   }
 });
@@ -415,6 +451,19 @@ async function handleMessage(message, sender) {
     case 'IALERT_UNLINK': {
       tlog.info('iALERT unlink requested');
       return unlinkIalert(message.accountId || null);
+    }
+
+    // ─── eTP autopilot (MP eKhanij) ──────────────────────────────────
+
+    case 'ETP_AUTOPILOT_STATUS': {
+      return getAutopilotStatus();
+    }
+
+    case 'ETP_AUTOPILOT_SET': {
+      const enabled = Boolean(message.enabled);
+      const status = await setAutopilotEnabled(enabled);
+      if (enabled) scheduleEtpAlarm(2);
+      return { success: true, ...status };
     }
 
     // ─── Trigger backend processing (optional manual trigger) ──────────
