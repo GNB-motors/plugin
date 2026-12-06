@@ -3,6 +3,7 @@ import './Popup.css';
 import { resetTransientState } from './lifecycle.js';
 import { useCountUp } from './useCountUp.js';
 import IalertSection from './IalertSection.jsx';
+import WheelseyeSection from './WheelseyeSection.jsx';
 import {
   IconBack,
   IconClose,
@@ -954,8 +955,14 @@ export default function Popup() {
             style={{ '--i': expiredAcc ? 2 : 1 }}
           />
 
+          <WheelseyeSection
+            showToast={showToast}
+            confirm={setConfirming}
+            style={{ '--i': expiredAcc ? 3 : 2 }}
+          />
+
           {accounts.length > 0 && (
-            <TaskStats metrics={appState.metrics} style={{ '--i': expiredAcc ? 3 : 2 }} />
+            <TaskStats metrics={appState.metrics} style={{ '--i': expiredAcc ? 4 : 3 }} />
           )}
         </div>
       </main>

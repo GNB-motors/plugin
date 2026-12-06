@@ -140,13 +140,14 @@ describe('LEMU telemetry', () => {
   // ── LAYERS & SEVERITY enums ──
 
   describe('enums', () => {
-    it('exposes all 8 layers', () => {
+    it('exposes all 9 layers', () => {
       expect(Object.keys(LAYERS)).toEqual([
         'UI',
         'MESSAGE',
         'BACKEND',
         'FLEETEDGE',
         'IALERT',
+        'WHEELSEYE',
         'STORAGE',
         'TOKEN',
         'TASK',

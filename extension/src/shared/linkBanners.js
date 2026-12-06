@@ -69,6 +69,51 @@ export function ialertFailureBanner(result) {
   };
 }
 
+// ─── WheelsEye ───────────────────────────────────────────────────────────────
+// WheelsEye's token is opaque with no refresh endpoint, so a link can never
+// renew itself on its own: every linked banner is the "reconnect when asked"
+// wording (the iALERT no-refresh variant), never the self-renewing one.
+
+export function wheelseyeWaitingBanner() {
+  return {
+    tone: 'progress',
+    title: 'Sign in to WheelsEye',
+    body: 'GNB Edge connects automatically as soon as you sign in.',
+  };
+}
+
+export function wheelseyeConnectingBanner() {
+  return { tone: 'progress', title: 'Connecting WheelsEye to GNB Edge…' };
+}
+
+export function wheelseyeLinkedBanner() {
+  return {
+    tone: 'ok',
+    title: 'WheelsEye is connected to GNB Edge',
+    body: "Your vehicles appear in GNB within a few minutes. This sign-in can't renew itself: when GNB Edge shows Reconnect needed, open WheelsEye again.",
+    autoHideMs: 20000,
+  };
+}
+
+/**
+ * @param {{ error?: string }} result linkWheelseyeSession() failure result
+ */
+export function wheelseyeFailureBanner(result) {
+  const error = String(result?.error || '');
+  if (/not authenticated|log in first/i.test(error)) {
+    return {
+      tone: 'warn',
+      title: 'Almost there: sign in to GNB Edge',
+      body: 'Open the GNB Edge extension, sign in, then press Connect WheelsEye within 10 minutes.',
+    };
+  }
+  return {
+    tone: 'err',
+    title: 'Could not connect WheelsEye',
+    body: error || 'Something went wrong. Press Connect WheelsEye in GNB Edge to try again.',
+  };
+}
+
 export const FLEETEDGE_CLOSE_AFTER_MS = 5000;
 
 /** @param {number|null|undefined} vehicleCount */
