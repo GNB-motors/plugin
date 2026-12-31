@@ -40,6 +40,7 @@ describe('wheelseyeLink', () => {
       get: vi.fn((id) => Promise.resolve({ id, windowId: 7 })),
     },
     windows: { update: vi.fn(() => Promise.resolve({})) },
+    browsingData: { remove: vi.fn(() => Promise.resolve()) },
   });
 
   beforeEach(() => {
@@ -294,9 +295,12 @@ describe('wheelseyeLink', () => {
       const result = await mod.connectWheelseye();
 
       expect(result).toMatchObject({ success: true, state: 'LINKED', accountId: 'acc-9' });
+      // A complete session is linked as-is: no local data is wiped.
+      expect(chrome.browsingData.remove).not.toHaveBeenCalled();
     });
 
-    it('waits on an open-but-signed-out tab', async () => {
+    it('starts a clean sign-in when a tab holds a token but no oId (another account)', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
       const mod = await setup();
       await mod.trackWheelseyeTab(5);
       chrome.tabs.sendMessage = vi.fn((tabId, msg) => {
@@ -308,20 +312,111 @@ describe('wheelseyeLink', () => {
 
       const result = await mod.connectWheelseye();
 
-      expect(result).toMatchObject({ success: true, state: 'WAITING', tab: 'focused' });
-      expect(chrome.windows.update).toHaveBeenCalled();
+      // The tab signed in to ANOTHER account is never asked to sign out: the
+      // local data is cleared and a NEW tab asks for the sign-in instead.
+      expect(chrome.browsingData.remove).toHaveBeenCalledTimes(1);
+      expect(chrome.browsingData.remove).toHaveBeenCalledWith(
+        { origins: ['https://wheelseye.com'] },
+        expect.objectContaining({ cookies: true, localStorage: true })
+      );
+      expect(fetchMock).not.toHaveBeenCalled(); // nothing linked
+      expect(chrome.tabs.create).toHaveBeenCalledWith({ url: 'https://wheelseye.com/' });
+      expect(result).toMatchObject({ success: true, state: 'WAITING', tab: 'opened' });
+      expect(result.fresh).toBe(false); // plain Connect keeps the plain wording
     });
 
-    it('opens WheelsEye when no usable tab exists, and drops a stale tab', async () => {
+    it('opens a clean WheelsEye tab when no usable tab exists, and drops a stale tab', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
       const mod = await setup();
       await mod.trackWheelseyeTab(5);
       chrome.tabs.sendMessage = vi.fn(() => Promise.reject(new Error('tab gone')));
 
       const result = await mod.connectWheelseye();
 
+      expect(chrome.browsingData.remove).toHaveBeenCalledTimes(1);
       expect(result).toMatchObject({ success: true, state: 'WAITING', tab: 'opened' });
+      expect(result.fresh).toBe(false);
       expect(chrome.tabs.create).toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled(); // nothing linked
       expect(session.wheelseyeTabIds || []).not.toContain(5); // stale tab untracked
+    });
+  });
+
+  // ── connectWheelseye — fresh ("Add": link another account) ─────────────────
+  // WheelsEye tokens are opaque: no refresh, no renewal. Linking a second
+  // account must not use WheelsEye's "Sign out" (that kills the first
+  // account's session server-side). Instead we clear WheelsEye's data in THIS
+  // browser only and open a NEW tab for the other account.
+  describe('connectWheelseye — fresh', () => {
+    it('clears only the WheelsEye origin, links nothing from an open tab and opens a new tab', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      chrome.tabs.sendMessage = vi.fn((tabId, msg) => {
+        if (msg.type === 'READ_WHEELSEYE_SESSION') {
+          return Promise.resolve({ session: { token: 'old-token', oId: 'o-old' } });
+        }
+        return Promise.resolve(null);
+      });
+
+      const result = await mod.connectWheelseye({ fresh: true });
+
+      expect(chrome.browsingData.remove).toHaveBeenCalledTimes(1);
+      expect(chrome.browsingData.remove).toHaveBeenCalledWith(
+        { origins: ['https://wheelseye.com'] },
+        {
+          cookies: true,
+          localStorage: true,
+          indexedDB: true,
+          cacheStorage: true,
+          serviceWorkers: true,
+        }
+      );
+      // The already-open tab holds the OLD account: it is never read, never linked.
+      expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      // A NEW tab (sessionStorage of the old one would survive browsingData).
+      expect(chrome.tabs.create).toHaveBeenCalledWith({ url: 'https://wheelseye.com/' });
+      expect(result).toMatchObject({ success: true, state: 'WAITING', tab: 'opened', fresh: true });
+      // The consent window is armed, so the next sign-in links itself.
+      expect(await mod.connectPendingFresh()).toBe(true);
+    });
+
+    it('fails without opening or linking anything when the data cannot be cleared', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      chrome.tabs.sendMessage = vi.fn(() =>
+        Promise.resolve({ session: { token: 'old-token', oId: 'o-old' } })
+      );
+      chrome.browsingData.remove.mockRejectedValueOnce(new Error('no permission'));
+
+      const result = await mod.connectWheelseye({ fresh: true });
+
+      expect(result.success).toBe(false);
+      expect(result.state).toBe('FAILED');
+      expect(result.error).toMatch(/could not clear/i);
+      expect(chrome.tabs.create).not.toHaveBeenCalled();
+      expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('without fresh: browsing data is never touched and the open tab links as before', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      chrome.tabs.sendMessage = vi.fn((tabId, msg) => {
+        if (msg.type === 'READ_WHEELSEYE_SESSION') {
+          return Promise.resolve({ session: { token: 't', oId: 'o' } });
+        }
+        return Promise.resolve(null);
+      });
+
+      const result = await mod.connectWheelseye();
+
+      expect(chrome.browsingData.remove).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ success: true, state: 'LINKED', accountId: 'acc-9' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 });

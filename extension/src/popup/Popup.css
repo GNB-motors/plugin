@@ -219,6 +219,16 @@
   font-size: 12px;
   color: var(--text-3);
 }
+.prov-foot-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.prov-foot-text .prov-foot-note {
+  flex: none;
+}
 .prov-empty {
   padding: 2px 12px 12px;
 }

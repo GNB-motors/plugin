@@ -480,7 +480,9 @@ async function handleMessage(message, sender) {
 
     case 'WHEELSEYE_ENABLE': {
       tlog.info('WheelsEye connect requested');
-      return connectWheelseye();
+      // fresh: true = "Add" → clear WheelsEye's browser data first so the
+      // other account can sign in without signing the first one out.
+      return connectWheelseye({ fresh: message.fresh === true });
     }
 
     case 'WHEELSEYE_STATUS': {

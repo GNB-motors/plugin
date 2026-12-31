@@ -16,7 +16,6 @@ import { getStorage, setStorage } from './utils.js';
 import { backendFetch } from './backendApi.js';
 import { createLayerLogger, LAYERS } from './telemetry.js';
 import {
-  wheelseyeWaitingBanner,
   wheelseyeLinkedBanner,
   wheelseyeFailureBanner,
 } from '../shared/linkBanners.js';
@@ -238,59 +237,117 @@ async function sendBanner(tabId, banner) {
   }
 }
 
-async function focusTab(tabId) {
-  try {
-    await chrome.tabs.update(tabId, { active: true });
-    const tab = await chrome.tabs.get(tabId);
-    if (tab?.windowId != null) await chrome.windows.update(tab.windowId, { focused: true });
-  } catch {
-    // focusing is a convenience only
-  }
-}
-
 /**
- * The popup's "Connect WheelsEye".
- *   1. A WheelsEye tab already holds a fresh sign-in → link it now.
- *   2. A WheelsEye tab is open but not signed in → bring it forward and say what to do.
- *   3. Otherwise → open WheelsEye for the user to sign in (the sign-in links itself).
+ * The popup's "Connect WheelsEye" / "Add".
+ *
+ *   1. An open WheelsEye tab holds a COMPLETE session (token AND oId) → link
+ *      it right away.
+ *   2. Everything else → a clean sign-in: clear WheelsEye's data in this
+ *      browser and open a new tab (see connectWheelseyeFresh()).
+ *
+ * Why not "wait on the open tab": a tab signed in to ANOTHER account carries a
+ * token but no oId (oId only ever appears in a login answer), so the user would
+ * be told to sign in — and the only way to sign in is WheelsEye's Sign out,
+ * which kills that other account (401 from that minute, its trucks go dark).
+ *
+ * With `fresh: true` ("Add" / "Use a different account") step 1 is skipped
+ * entirely: the open tab is the old account and must not be linked.
+ * @param {{ fresh?: boolean }} [opts]
  * @returns {Promise<{ success: boolean, state: 'LINKED'|'FAILED'|'WAITING',
- *                     tab?: 'focused'|'opened', accountId?: string, error?: string }>}
+ *                     tab?: 'opened', accountId?: string, error?: string,
+ *                     fresh?: boolean }>}
  */
-export async function connectWheelseye() {
+export async function connectWheelseye({ fresh = false } = {}) {
   // Arm the consent window: from here, a WheelsEye sign-in may auto-link for a
   // few minutes. Pressing Connect is the user's explicit "yes".
   await setConnectPending();
-  const ids = (await getTrackedWheelseyeTabs()).slice().reverse(); // newest first
-  let waitingTab = null;
-  for (const tabId of ids) {
-    let reply;
-    try {
-      reply = await chrome.tabs.sendMessage(tabId, { type: 'READ_WHEELSEYE_SESSION' });
-    } catch {
-      await untrackWheelseyeTab(tabId); // closed, navigated away or reloaded extension
-      continue;
-    }
-    // A usable session needs BOTH the token and the oId.
-    if (reply?.session?.token && reply.session.oId) {
-      const result = await linkWheelseyeSession(reply.session);
-      if (result.success) {
-        await sendBanner(tabId, wheelseyeLinkedBanner());
-        return { success: true, state: 'LINKED', accountId: result.accountId };
+
+  if (!fresh) {
+    const ids = (await getTrackedWheelseyeTabs()).slice().reverse(); // newest first
+    for (const tabId of ids) {
+      let reply;
+      try {
+        reply = await chrome.tabs.sendMessage(tabId, { type: 'READ_WHEELSEYE_SESSION' });
+      } catch {
+        await untrackWheelseyeTab(tabId); // closed, navigated away or reloaded extension
+        continue;
       }
-      await sendBanner(tabId, wheelseyeFailureBanner(result));
-      return { success: false, state: 'FAILED', error: result.error };
+      // A usable session needs BOTH the token and the oId.
+      if (reply?.session?.token && reply.session.oId) {
+        const result = await linkWheelseyeSession(reply.session);
+        if (result.success) {
+          await sendBanner(tabId, wheelseyeLinkedBanner());
+          return { success: true, state: 'LINKED', accountId: result.accountId };
+        }
+        await sendBanner(tabId, wheelseyeFailureBanner(result));
+        return { success: false, state: 'FAILED', error: result.error };
+      }
     }
-    if (waitingTab == null) waitingTab = tabId;
   }
 
-  if (waitingTab != null) {
-    await focusTab(waitingTab);
-    await sendBanner(waitingTab, wheelseyeWaitingBanner());
-    wheelseyeTel.info('WheelsEye connect: waiting for sign-in on an open tab');
-    return { success: true, state: 'WAITING', tab: 'focused' };
+  // No usable session (no tab at all, or a tab signed in to another account) →
+  // start a clean sign-in instead of sending the user to WheelsEye's Sign out.
+  return connectWheelseyeFresh({ fresh });
+}
+
+// ── Fresh sign-in ("Add"): link another account without killing this one ───
+//
+// A WheelsEye token is opaque — there is no refresh and no renewal. Linking a
+// second account therefore must NOT use WheelsEye's own "Sign out": that ends
+// the FIRST account's session on WheelsEye's server, its token is refused
+// (401) from that minute and its trucks go dark.
+//
+// Instead we clear WheelsEye's data in THIS browser only
+// (chrome.browsingData, origin-scoped). WheelsEye's page shows the login form
+// again while the already-linked account keeps working on the server — we
+// never call a WheelsEye logout endpoint.
+//
+// This is a purely LOCAL delete, like FleetEdge's clearFleetEdgeSessionAndCloseTabs()
+// in fleetedgeLink.js.
+const WHEELSEYE_BROWSING_DATA_TYPES = {
+  cookies: true,
+  localStorage: true,
+  indexedDB: true,
+  cacheStorage: true,
+  serviceWorkers: true,
+};
+
+/**
+ * "Add" (fresh): clear WheelsEye's browser data, then open a NEW WheelsEye tab
+ * for the other account.
+ *
+ * Why a new tab and not a reload of an existing one: sessionStorage survives
+ * chrome.browsingData, so a tab that is already open can still hold the OLD
+ * account's session in memory. A brand-new tab has none — it shows the login
+ * form and whatever the user signs in there is the account that gets linked.
+ *
+ * Nothing is read from, or linked out of, an already-open WheelsEye tab.
+ * @param {{ fresh?: boolean }} [opts] echo `fresh` in the result when the
+ *   caller asked for the "other account" wording.
+ * @returns {Promise<{ success: boolean, state: 'WAITING'|'FAILED', tab?: 'opened',
+ *                     fresh?: boolean, error?: string }>}
+ */
+async function connectWheelseyeFresh({ fresh = false } = {}) {
+  try {
+    await chrome.browsingData.remove(
+      { origins: [WHEELSEYE_ORIGIN] },
+      { ...WHEELSEYE_BROWSING_DATA_TYPES }
+    );
+  } catch (err) {
+    // Clearing failed: we must NOT fall through to linking (that would link the
+    // account the user is already signed in as, and change nothing for them).
+    wheelseyeTel.warn('Failed to clear WheelsEye browser data', { error: err.message });
+    return {
+      success: false,
+      state: 'FAILED',
+      error: 'Could not clear the WheelsEye sign-in in this browser. Try again.',
+    };
   }
 
   const opened = await openWheelseyeForSignIn();
   if (!opened.success) return { success: false, state: 'FAILED', error: opened.error };
-  return { success: true, state: 'WAITING', tab: 'opened' };
+  wheelseyeTel.info('WheelsEye fresh connect: site data cleared, new tab opened');
+  // `fresh` is echoed only when the caller asked for it: the popup words the
+  // "other account" message differently from the plain Connect.
+  return { success: true, state: 'WAITING', tab: 'opened', fresh };
 }

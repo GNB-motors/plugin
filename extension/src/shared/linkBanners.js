@@ -74,14 +74,6 @@ export function ialertFailureBanner(result) {
 // renew itself on its own: every linked banner is the "reconnect when asked"
 // wording (the iALERT no-refresh variant), never the self-renewing one.
 
-export function wheelseyeWaitingBanner() {
-  return {
-    tone: 'progress',
-    title: 'Sign in to WheelsEye',
-    body: 'GNB Edge connects automatically as soon as you sign in.',
-  };
-}
-
 export function wheelseyeConnectingBanner() {
   return { tone: 'progress', title: 'Connecting WheelsEye to GNB Edge…' };
 }

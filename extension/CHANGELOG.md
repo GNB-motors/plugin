@@ -2,6 +2,12 @@
 
 ---
 
+## [Unreleased] — branch: feat/wheelseye-add-account (no manifest version bump)
+
+- **Linking a WheelsEye account no longer needs WheelsEye's "Sign out".** A WheelsEye token is opaque and cannot be renewed, so signing out of WheelsEye to link another account also killed the first one (401 from that minute, its trucks dark — 26 and 27 Dec). **Connect** and **Add** now both fall back to a clean local sign-in: the extension clears WheelsEye's data in this browser only (`chrome.browsingData`, origin-scoped) and opens a new WheelsEye tab, so the other account signs in while the linked one keeps working. An open tab holding a complete session (token + oId) is still linked at once; a tab signed in to another account (token, no oId) is never asked to sign out. The popup's empty state offers "Use a different WheelsEye account" and warns against Sign out. No new permission, no token in storage or logs.
+
+---
+
 ## [2026-12-02] — branch: feat/wheelseye-provider (no manifest version bump)
 
 ### Added WheelsEye telematics support
