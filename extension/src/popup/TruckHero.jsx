@@ -31,7 +31,7 @@ function Truck() {
   );
 }
 
-export default function TruckHero({ good = true, children }) {
+export default function TruckHero({ good = true, warn = false, children }) {
   const w = 380;
   const h = 150;
   const sky = good ? '#1f5ae0' : '#33415f';
@@ -66,7 +66,8 @@ export default function TruckHero({ good = true, children }) {
           strokeDasharray="16 13"
         />
         <Truck />
-        {!good && (
+        {/* The red triangle means "an account is broken", nothing softer. */}
+        {warn && (
           <g>
             <path d="M196 138l9-17 9 17z" fill="#ff5a4f" />
             <path d="M205 127v5" stroke="#fff" strokeWidth="2" />

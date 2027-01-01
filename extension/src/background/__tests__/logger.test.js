@@ -1,45 +1,34 @@
 /**
  * Unit tests for src/background/logger.js
  *
- * chrome.storage.local is stubbed globally because the logger only accesses
- * chrome inside the lazy flushBuffer() call — never at module-load time.
+ * The logger writes to IndexedDB (logStore.js) and redacts before it writes,
+ * so the old chrome.storage.local stub is only here to prove the dead key is
+ * removed on start.
  */
+import 'fake-indexeddb/auto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// ─── Chrome stub ─────────────────────────────────────────────────────────────
-const mockStorage = {};
+const removedKeys = [];
 vi.stubGlobal('chrome', {
   storage: {
     local: {
-      get: vi.fn((keys) => {
-        const result = {};
-        (Array.isArray(keys) ? keys : [keys]).forEach((k) => {
-          if (k in mockStorage) result[k] = mockStorage[k];
-        });
-        return Promise.resolve(result);
-      }),
-      set: vi.fn((obj) => {
-        Object.assign(mockStorage, obj);
-        return Promise.resolve();
-      }),
       remove: vi.fn((keys) => {
-        (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete mockStorage[k]);
+        removedKeys.push(...(Array.isArray(keys) ? keys : [keys]));
         return Promise.resolve();
       }),
     },
   },
 });
 
-vi.mock('../config.js', () => ({
-  config: { LOG_RETENTION_COUNT: 200 },
-}));
-
-// Import AFTER the chrome stub is in place
 const { createLogger, getLogs, clearLogs } = await import('../logger.js');
 
 describe('logger', () => {
-  beforeEach(() => {
-    Object.keys(mockStorage).forEach((k) => delete mockStorage[k]);
+  beforeEach(async () => {
+    await clearLogs();
+  });
+
+  it('removes the old chrome.storage.local logs key on start', () => {
+    expect(removedKeys).toContain('logs');
   });
 
   describe('createLogger', () => {
@@ -62,10 +51,16 @@ describe('logger', () => {
     it('includes the module name in logged entries', async () => {
       const log = createLogger('MyMod');
       log.info('test message');
-      // Flush via getLogs (which reads from buffered entries before they persist)
       const entries = await getLogs(10);
       const found = entries.some((e) => e.module === 'MyMod' && e.message.includes('test message'));
       expect(found).toBe(true);
+    });
+
+    it('redacts before a row is stored', async () => {
+      const log = createLogger('Secret');
+      log.info('signing in as ajit@example.com');
+      const entries = await getLogs(10);
+      expect(entries.some((e) => e.message.includes('ajit@example.com'))).toBe(false);
     });
   });
 
@@ -89,7 +84,6 @@ describe('logger', () => {
       log.info('before clear');
       await clearLogs();
       const remaining = await getLogs(100);
-      // After clear, only entries buffered after the clear should exist
       const beforeClear = remaining.filter((e) => e.message === 'before clear');
       expect(beforeClear).toHaveLength(0);
     });

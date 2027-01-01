@@ -50,6 +50,7 @@ import {
 } from './accountDrops.js';
 import { getStorage, setStorage, removeStorage } from './utils.js';
 import { getLogs, clearLogs, createLogger } from './logger.js';
+import * as logShare from './logShare.js';
 import { login, logout, isAuthenticated, backendFetch, fetchStatus } from './backendApi.js';
 import {
   startTelemetry,
@@ -115,6 +116,9 @@ function resetTriggerCooldownState() {
 // Initialize telemetry
 startTelemetry();
 
+// A worker restart keeps an active sharing window going until it expires.
+logShare.resume();
+
 logger.info('FleetEdge Fuel Monitor initialized (CWS-compliant, backend-direct)');
 
 // ─── Status Polling ──────────────────────────────────────────────────────────
@@ -131,6 +135,10 @@ chrome.alarms.create('statusPoll', {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === 'logShare') {
+    await logShare.tick();
+    return;
+  }
   if (alarm.name === 'statusPoll') {
     try {
       const authed = await isAuthenticated();
@@ -218,6 +226,12 @@ function senderProvider(sender) {
   return null;
 }
 
+/** Our own popup/options page, never a portal page running our content script. */
+function isOwnPage(sender) {
+  if (sender?.id !== chrome.runtime.id) return false;
+  return !(sender?.tab && senderProvider(sender));
+}
+
 // A closed tab can no longer be one we opened for connecting.
 chrome.tabs.onRemoved.addListener((tabId) => {
   forgetConnectTab(tabId).catch(() => {});
@@ -292,6 +306,7 @@ async function handleMessage(message, sender) {
 
     case 'LOGOUT': {
       tlog.info('Logout requested');
+      await logShare.stop();
       await logout();
       resetTriggerCooldownState();
       invalidateStatusCache();
@@ -654,6 +669,23 @@ async function handleMessage(message, sender) {
       return { success: true };
     }
 
+    // ─── Log sharing (Get help) ────────────────────────────────────────
+
+    case 'LOG_SHARE_START': {
+      if (!isOwnPage(sender)) return { success: false, error: 'Invalid sender' };
+      return logShare.start();
+    }
+
+    case 'LOG_SHARE_STOP': {
+      if (!isOwnPage(sender)) return { success: false, error: 'Invalid sender' };
+      return logShare.stop();
+    }
+
+    case 'LOG_SHARE_STATUS': {
+      if (!isOwnPage(sender)) return { success: false, error: 'Invalid sender' };
+      return logShare.status();
+    }
+
     // ─── Data Management ───────────────────────────────────────────────
 
     case 'CLEAR_ALL': {
@@ -671,6 +703,8 @@ async function handleMessage(message, sender) {
       // G-3: Reset in-memory notification set so the next user's session starts clean.
       resetNotifiedAccounts();
       await resetDrops();
+      await logShare.stop();
+      await clearLogs();
 
       await removeStorage([
         'authToken',

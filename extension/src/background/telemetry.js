@@ -426,8 +426,14 @@ async function shipToBackend() {
       clearTimeout(timer);
 
       if (!res.ok) {
-        console.warn(`[LEMU] Ship failed (${res.status}) — re-queuing ${batch.length} events`);
-        shipQueue.unshift(...batch);
+        // A rejected batch is malformed or too big; retrying it for ever would
+        // block every event behind it.
+        if (res.status === 400 || res.status === 413) {
+          console.warn(`[LEMU] Ship rejected (${res.status}) — dropping ${batch.length} events`);
+        } else {
+          console.warn(`[LEMU] Ship failed (${res.status}) — re-queuing ${batch.length} events`);
+          shipQueue.unshift(...batch);
+        }
       }
     } catch {
       clearTimeout(timer);

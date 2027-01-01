@@ -192,7 +192,10 @@ function installChromeStub(replies) {
         if (type === 'GET_STATUS') return answer(replies.status);
         if (type === 'IALERT_STATUS') return answer(replies.ialert);
         if (type === 'WHEELSEYE_STATUS') return answer(replies.wheelseye);
-        if (type === 'GET_LOGS') return Promise.resolve({ logs: [] });
+        if (type === 'LOG_SHARE_STATUS') return Promise.resolve(replies.shareStatus || { sharing: false });
+        if (type === 'LOG_SHARE_START')
+          return Promise.resolve({ success: true, until: Date.now() + 86_400_000 });
+        if (type === 'LOG_SHARE_STOP') return Promise.resolve({ success: true });
         return Promise.resolve({ success: true });
       },
     },
@@ -233,6 +236,8 @@ async function openPopup(page, replies) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err)));
   await page.setViewportSize({ width: 380, height: 640 });
+  // Nothing may be caught mid-fade in a screenshot.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(installChromeStub, replies);
   await page.goto(`${origin}/index.html`);
   return errors;
@@ -269,6 +274,35 @@ test('popup screen: account screen', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await page.screenshot({ path: path.join(SCREENS, 'account-screen.png') });
+  expect(errors).toEqual([]);
+});
+
+test('popup screen: help (off)', async ({ page }) => {
+  const errors = await openPopup(page, {
+    status: status(),
+    ialert: { accounts: [portalOk('ia1', 'Eastern Depot', 48)] },
+    wheelseye: { accounts: [] },
+  });
+  await page.getByRole('button', { name: 'Get help' }).click();
+  await expect(page.getByText('No passwords, no sign-in tokens')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Share with GNB for 24 hours' })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: path.join(SCREENS, 'help-off.png') });
+  expect(errors).toEqual([]);
+});
+
+test('popup screen: help (sharing)', async ({ page }) => {
+  const errors = await openPopup(page, {
+    status: status(),
+    ialert: { accounts: [portalOk('ia1', 'Eastern Depot', 48)] },
+    wheelseye: { accounts: [] },
+    shareStatus: { sharing: true, until: Date.now() + 86_400_000, sent: 12 },
+  });
+  await page.getByRole('button', { name: 'Get help' }).click();
+  await expect(page.getByText('Sharing until')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop sharing' })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: path.join(SCREENS, 'help-sharing.png') });
   expect(errors).toEqual([]);
 });
 

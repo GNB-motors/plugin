@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useId } from 'react';
 import './Popup.css';
 import { resetTransientState } from './lifecycle.js';
-import { IconBack, IconList, IconRefresh, RowMenu } from './ui.jsx';
+import { IconBack, RowMenu } from './ui.jsx';
 import { toastDurationMs } from './toast.js';
 import { buildAccountsModel } from './accountsModel.js';
 import { describeConnectResult as describeIalertConnect } from './ialertModel.js';
@@ -9,6 +9,7 @@ import { describeConnectResult as describeWheelseyeConnect } from './wheelseyeMo
 import HomeScreen from './HomeScreen.jsx';
 import AccountScreen from './AccountScreen.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
+import HelpScreen from './HelpScreen.jsx';
 import { openConnectTab } from '../shared/connectTabs.js';
 
 const AUTO_REFRESH_MS = 30_000;
@@ -84,74 +85,7 @@ function LoginView({ onAction, loading, error }) {
   );
 }
 
-// ΓöÇΓöÇ activity log ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
-
-function LogsView({ logs, onAction }) {
-  const sorted = useMemo(
-    () => [...(logs || [])].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)),
-    [logs]
-  );
-  return (
-    <>
-      <div className="logs-head">
-        <button
-          type="button"
-          className="gnb-icon-btn"
-          onClick={() => onAction('viewHome')}
-          aria-label="Back"
-        >
-          <IconBack />
-        </button>
-        <h2>Activity log</h2>
-        <button
-          type="button"
-          className="btn btn--sm btn--ghost"
-          onClick={() => onAction('refreshLogs')}
-        >
-          <IconRefresh /> Refresh
-        </button>
-        <button
-          type="button"
-          className="btn btn--sm btn--ghost"
-          onClick={() => onAction('clearLogs')}
-          disabled={sorted.length === 0}
-        >
-          Clear
-        </button>
-      </div>
-      <div className="logs-list">
-        {sorted.length === 0 ? (
-          <div className="logs-empty">
-            <span className="logs-empty-icon" aria-hidden="true">
-              <IconList />
-            </span>
-            <strong>Nothing logged yet</strong>
-            <span>Syncs, connections and errors show up here.</span>
-          </div>
-        ) : (
-          sorted.map((log, i) => (
-            <div key={i} className={`log log--${String(log.level || '').toLowerCase()}`}>
-              <span className="log-dot" aria-hidden="true" />
-              <span className="log-msg">{log.message}</span>
-              <span className="log-meta">
-                {new Date(log.timestamp).toLocaleString('en-IN', {
-                  day: 'numeric',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                })}
-                {log.module ? ` ┬╖ ${log.module}` : ''}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-    </>
-  );
-}
-
-// ΓöÇΓöÇ overlays ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+// -- overlays --
 
 function Toast({ toast }) {
   if (!toast) return null;
@@ -241,8 +175,7 @@ function ConfirmModal({ title, body, confirmLabel = 'Confirm', danger, onConfirm
 
 export default function Popup() {
   const [appState, setAppState] = useState(null);
-  const [view, setView] = useState('home'); // home | login | logs | account | connect
-  const [logs, setLogs] = useState([]);
+  const [view, setView] = useState('home'); // home | login | help | account | connect
   const [toast, setToast] = useState(null);
   const [confirming, setConfirming] = useState(null);
   const [tabPicker, setTabPicker] = useState(null); // { choices: [{tabId, fleetId, displayName}] }
@@ -315,7 +248,6 @@ export default function Popup() {
     resetTransientState({
       setAppState,
       setView,
-      setLogs,
       setToast,
       setConfirming,
       setLoginLoading,
@@ -335,7 +267,6 @@ export default function Popup() {
           case 'login': {
             setLoginLoading(true);
             setLoginError('');
-            setLogs([]);
             const res = await chrome.runtime.sendMessage({ type: 'LOGIN', ...payload });
             if (!res) throw new Error('Service worker unavailable');
             if (res.error) {
@@ -512,37 +443,14 @@ export default function Popup() {
             break;
           }
 
-          case 'viewLogs': {
-            const res = await chrome.runtime.sendMessage({ type: 'GET_LOGS', limit: 100 });
-            setLogs(res.logs || []);
-            setView('logs');
+          case 'viewHelp':
+            setView('help');
             break;
-          }
 
-          case 'refreshLogs': {
-            const res = await chrome.runtime.sendMessage({ type: 'GET_LOGS', limit: 100 });
-            setLogs(res.logs || []);
-            break;
-          }
-
-          case 'viewHome':
+                    case 'viewHome':
             setView('home');
             setSelected(null);
             setRename(null);
-            break;
-
-          case 'clearLogs':
-            setConfirming({
-              title: 'Clear logs?',
-              body: 'All system log entries will be removed.',
-              confirmLabel: 'Clear logs',
-              danger: true,
-              run: async () => {
-                await chrome.runtime.sendMessage({ type: 'CLEAR_LOGS' });
-                setLogs([]);
-                showToast('Logs cleared', 'ok');
-              },
-            });
             break;
 
           case 'clearData':
@@ -601,7 +509,7 @@ export default function Popup() {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'Escape' || confirming || tabPicker) return;
-      if (view === 'account' || view === 'connect' || view === 'logs') goHome();
+      if (view === 'account' || view === 'connect' || view === 'help') goHome();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -739,11 +647,11 @@ export default function Popup() {
     );
   }
 
-  if (view === 'logs') {
+  if (view === 'help') {
     return (
       <div className="gnb-popup">
-        <div className="view-wrapper view-wrapper--logs view-wrapper--enter-right">
-          <LogsView logs={logs} onAction={onAction} />
+        <div className="view-wrapper view-wrapper--enter-right">
+          <HelpScreen onBack={goHome} />
         </div>
         {toastEl}
         {confirmEl}
@@ -768,9 +676,8 @@ export default function Popup() {
           </div>
         </div>
         <RowMenu
-          label="Menu: activity, sign out, reset"
+          label="Menu: sign out, reset"
           items={[
-            { label: 'Activity log', onSelect: () => onAction('viewLogs') },
             { label: 'Reset extension', danger: true, onSelect: () => onAction('clearData') },
             { label: 'Sign out', onSelect: () => onAction('logout') },
           ]}
@@ -822,6 +729,7 @@ export default function Popup() {
             }}
             onFix={onFix}
             onConnect={() => setView('connect')}
+            onHelp={() => setView('help')}
           />
         )}
       </main>

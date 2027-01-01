@@ -14,7 +14,7 @@
 </head>
 <body>
 <h1>gnbedge — Privacy Policy</h1>
-<p class="meta">Last updated: 2026-05-02</p>
+<p class="meta">Last updated: 2027-01-01</p>
 
 <p>This privacy policy describes how the <strong>gnbedge</strong> Chrome extension ("the Extension") collects, uses, stores, and transmits user data.</p>
 
@@ -39,28 +39,35 @@
 
 <h2>4. Where data is stored and transmitted</h2>
 <ul>
-  <li>All locally stored data lives in <code>chrome.storage.local</code> on your device.</li>
+  <li>All locally stored data lives in <code>chrome.storage.local</code> on your device. The extension's own activity log is kept in IndexedDB, also on your device, for 14 days.</li>
   <li>Authentication tokens and task data are transmitted over HTTPS exclusively to the gnbedge backend at <code>https://api.app.gnbedge.in</code>.</li>
   <li>The fleet telematics session token is sent only to the gnbedge backend, which uses it server-side to fetch fuel-consumption data on your authorized behalf.</li>
   <li>No data is transmitted to any third party.</li>
 </ul>
 
-<h2>5. How long data is retained</h2>
-<p>Locally stored tokens are deleted when you sign out, click "Clear Data" in the popup, or uninstall the Extension. Server-side retention is governed by the gnbedge backend's data policy and is limited to what is needed to operate the service.</p>
+<h2>5. Logs and diagnostics</h2>
+<ul>
+  <li>The extension keeps a local activity log of what it did (connections, syncs, errors) in IndexedDB on your device for 14 days. Passwords, sign-in tokens, cookies, phone numbers and email addresses are removed before a line is written.</li>
+  <li>Redacted warnings and errors are always sent to the gnbedge backend, so we can keep the extension reliable.</li>
+  <li>The full log is sent to gnbedge only after you press "Share with GNB for 24 hours" in the Get help screen. Sharing stops by itself after 24 hours, when you press "Stop sharing", when you sign out, or when you reset the extension.</li>
+</ul>
 
-<h2>6. Data sharing and sale</h2>
+<h2>6. How long data is retained</h2>
+<p>Locally stored tokens are deleted when you sign out, click "Clear Data" in the popup, or uninstall the Extension. The local activity log is deleted after 14 days, and when you click "Clear Data". Server-side retention is governed by the gnbedge backend's data policy and is limited to what is needed to operate the service.</p>
+
+<h2>7. Data sharing and sale</h2>
 <p>We do <strong>not</strong> sell, rent, or share your data with third parties. We do not use your data for any purpose other than operating the Extension's stated functionality. We do not use your data to determine creditworthiness or for lending purposes.</p>
 
-<h2>7. Security</h2>
+<h2>8. Security</h2>
 <p>All network traffic uses HTTPS. Tokens are stored in <code>chrome.storage.local</code>, which is sandboxed per extension by Chrome. Account passwords are not stored locally — only the post-login JWT is retained.</p>
 
-<h2>8. Your rights</h2>
+<h2>9. Your rights</h2>
 <p>You can disconnect at any time from the Extension popup ("Sign Out" or "Clear Data"). Uninstalling the Extension removes all locally stored data. To request deletion of server-side data, email <a href="mailto:devayandewri@gmail.com">devayandewri@gmail.com</a>.</p>
 
-<h2>9. Changes to this policy</h2>
+<h2>10. Changes to this policy</h2>
 <p>If this policy changes, we will update the "Last updated" date at the top of this page and, where appropriate, notify users through the Extension.</p>
 
-<h2>10. Contact</h2>
+<h2>11. Contact</h2>
 <p>Questions or requests: <a href="mailto:devayandewri@gmail.com">devayandewri@gmail.com</a>.</p>
 </body>
 </html>
