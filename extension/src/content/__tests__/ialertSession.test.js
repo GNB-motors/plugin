@@ -96,12 +96,14 @@ describe('ialertSessionReader (real module)', () => {
   let sent; // messages to the background, minus the IALERT_TAB_READY ping
   let pings;
   let banners;
+  let cards;
   let reply; // what the background answers to IALERT_SESSION_CAPTURED
 
   async function loadReader() {
     sent = [];
     pings = [];
     banners = [];
+    cards = [];
     reply = { success: true, accountId: 'a1', refreshStored: false };
     const win = {
       addEventListener: (type, fn) => {
@@ -127,6 +129,7 @@ describe('ialertSessionReader (real module)', () => {
     vi.doMock('../gnbBanner.js', () => ({
       showGnbBanner: (b) => banners.push(b),
       hideGnbBanner: () => {},
+      showGnbCard: (c) => cards.push(c),
     }));
     await import('../ialertSessionReader.js');
     return win;

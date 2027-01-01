@@ -130,3 +130,59 @@ export function fleetEdgeNoRenewBanner() {
     body: 'Sign out of FleetEdge, sign in again, wait for the map to load, then press Connect in GNB Edge.',
   };
 }
+
+// ─── Guide / success cards (only on tabs GNB Edge opened) ────────────────────
+// Plain words, no tokens. Every function returns a showGnbCard() options
+// object that the content script can pass straight through.
+
+/**
+ * The card shown while the user signs in on a tab GNB Edge opened.
+ * @param {string} portal 'FleetEdge' | 'iALERT' | 'WheelsEye'
+ * @param {{ lastStep?: string, warning?: boolean }} [opts]
+ *   lastStep overrides step 3 (FleetEdge does not connect by itself);
+ *   warning: false drops the "Don't press Sign out" line.
+ */
+export function connectGuideCard(portal, opts) {
+  const { lastStep, warning = true } = opts || {};
+  const card = {
+    title: `Sign in to ${portal}`,
+    art: 'guide',
+    steps: [
+      { text: `${portal} opened`, state: 'done' },
+      { text: 'Sign in on this page', sub: 'Use the account you want to add.', state: 'now' },
+      { text: lastStep || 'We connect it and close this tab', state: 'todo' },
+    ],
+    buttons: [{ label: 'Cancel', action: 'cancel' }],
+  };
+  if (warning) {
+    card.warning = {
+      lead: `Don't press Sign out in ${portal}.`,
+      text: ' It can disconnect that account from GNB.',
+    };
+  }
+  return card;
+}
+
+/**
+ * The card shown when the sign-in on our tab was linked.
+ * @param {{ portal: string, truckCount?: number, accountName?: string, keepOpen?: boolean }} opts
+ */
+export function connectDoneCard(opts) {
+  const { portal, truckCount, accountName, keepOpen = true } = opts || {};
+  const n = Number(truckCount) || 0;
+  let body = 'Connected. Its first data reaches GNB within a few minutes.';
+  if (n > 0) {
+    body = `${n.toLocaleString('en-IN')} ${n === 1 ? 'truck' : 'trucks'}. Their first data reaches GNB within a few minutes.`;
+  } else if (accountName) {
+    body = `${accountName} is connected. Its first data reaches GNB within a few minutes.`;
+  }
+  const buttons = [{ label: 'Back to GNB', action: 'close', primary: true }];
+  if (keepOpen) buttons.push({ label: 'Keep open', action: 'keep' });
+  return {
+    title: `${portal} is connected`,
+    art: 'done',
+    body,
+    closeAfterMs: 5000,
+    buttons,
+  };
+}

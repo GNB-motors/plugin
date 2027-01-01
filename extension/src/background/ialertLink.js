@@ -12,6 +12,7 @@ import { createLogger } from './logger.js';
 import { getStorage, setStorage } from './utils.js';
 import { backendFetch } from './backendApi.js';
 import { createLayerLogger, LAYERS } from './telemetry.js';
+import { openConnectTab } from '../shared/connectTabs.js';
 import {
   ialertWaitingBanner,
   ialertLinkedBanner,
@@ -56,14 +57,14 @@ export function withLinkLock(fn) {
  * chrome.tabs.create needs no "tabs" permission.
  */
 export async function openIalertForSignIn() {
-  try {
-    await chrome.tabs.create({ url: `${IALERT_ORIGIN}/` });
-    ialertTel.info('Opened iALERT for sign-in');
-    return { success: true };
-  } catch (err) {
-    ialertTel.error('Failed to open iALERT', { error: err.message });
-    return { success: false, error: err.message };
+  // The tab id is saved so only this tab can be closed or given a countdown.
+  const opened = await openConnectTab('ialert', `${IALERT_ORIGIN}/`);
+  if (!opened.success) {
+    ialertTel.error('Failed to open iALERT', { error: opened.error });
+    return { success: false, error: opened.error };
   }
+  ialertTel.info('Opened iALERT for sign-in');
+  return { success: true };
 }
 
 /**
