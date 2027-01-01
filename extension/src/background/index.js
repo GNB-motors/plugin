@@ -35,11 +35,9 @@ import {
   connectWheelseye,
   trackWheelseyeTab,
   untrackWheelseyeTab,
-  linkWheelseyeSession,
   refreshWheelseyeStatus,
   unlinkWheelseye,
-  connectPendingFresh,
-  clearConnectPending,
+  handleWheelseyeSessionCaptured,
 } from './wheelseyeLink.js';
 import { getStorage, setStorage, removeStorage } from './utils.js';
 import { getLogs, clearLogs, createLogger } from './logger.js';
@@ -445,16 +443,11 @@ async function handleMessage(message, sender) {
         return { success: false, error: 'Invalid origin' };
       }
       // Consent gate: only link a sign-in the user actually asked to connect
-      // (Connect pressed within the last few minutes). Any other WheelsEye
-      // sign-in is ignored — never silently ship a token nobody asked to share.
-      if (!(await connectPendingFresh())) {
-        wheelseyeTel.info('WHEELSEYE_SESSION_CAPTURED ignored: no recent Connect');
-        return { success: false, skipped: true, reason: 'no_connect_pending' };
-      }
-      tlog.info('WheelsEye session captured');
-      const linked = await linkWheelseyeSession(message.session);
+      // (Connect pressed within the last few minutes, and not from a tab that
+      // was already open). Any other WheelsEye sign-in is ignored — never
+      // silently ship a token nobody asked to share.
+      const linked = await handleWheelseyeSessionCaptured(sender.tab?.id, message.session);
       if (linked.success) {
-        await clearConnectPending();
         try {
           chrome.notifications.create('gnb-wheelseye-linked', {
             type: 'basic',

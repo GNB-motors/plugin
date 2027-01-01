@@ -183,6 +183,8 @@ export async function trackWheelseyeTab(tabId) {
   const ids = (await getTrackedWheelseyeTabs()).filter((id) => id !== tabId);
   ids.push(tabId);
   await setTrackedWheelseyeTabs(ids.slice(-10));
+  // The page loaded AFTER the data wipe → this tab may use the armed consent.
+  await unblockTabFromConsent(tabId);
 }
 
 export async function untrackWheelseyeTab(tabId) {
@@ -193,29 +195,67 @@ export async function untrackWheelseyeTab(tabId) {
 // ── Consent gate ──────────────────────────────────────────────────────────
 // A WheelsEye sign-in forwards its own session (wheelseyeSessionReader →
 // WHEELSEYE_SESSION_CAPTURED). That auto-link must fire ONLY when the user asked
-// for it — i.e. pressed "Connect" within the last few minutes. connectWheelseye()
-// arms this short-lived flag; the background's SESSION_CAPTURED handler checks it
-// and ignores any sign-in not preceded by a Connect, so a staff member signing
-// into their own WheelsEye account never silently ships that token to GNB.
-// Stored in chrome.storage.session (ephemeral, cleared on browser restart); the
-// value is a timestamp, never a token.
+// for it — i.e. pressed "Connect" within the last few minutes. The background's
+// SESSION_CAPTURED handler checks this flag and ignores any sign-in not
+// preceded by a Connect, so a staff member signing into their own WheelsEye
+// account never silently ships that token to GNB.
+//
+// The consent is armed LATE — only after the browser data was cleared and just
+// before the new tab opens — so a failed wipe leaves nothing armed. Tabs that
+// were ALREADY open are blocked: their session predates the wipe, so their
+// sign-in is not the one the user asked for.
+//
+// Stored in chrome.storage.session (ephemeral, cleared on browser restart) as
+// { at, blockedTabIds } — a timestamp and tab ids, never a token.
 const WHEELSEYE_CONNECT_PENDING_KEY = 'wheelseyeConnectPending';
 const WHEELSEYE_CONNECT_PENDING_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
+/** Arm the consent window; the tabs open right now may not use it. */
 async function setConnectPending() {
   try {
-    await chrome.storage.session.set({ [WHEELSEYE_CONNECT_PENDING_KEY]: Date.now() });
+    const blockedTabIds = await getTrackedWheelseyeTabs();
+    await chrome.storage.session.set({
+      [WHEELSEYE_CONNECT_PENDING_KEY]: { at: Date.now(), blockedTabIds },
+    });
   } catch {
     // session storage unavailable: auto-link simply won't fire (safe default)
   }
 }
 
-/** True iff Connect was pressed within the TTL — the only window auto-link may use. */
-export async function connectPendingFresh() {
+/** A blocked tab loaded a page again → it may use the armed consent. */
+async function unblockTabFromConsent(tabId) {
   try {
     const store = await chrome.storage.session.get([WHEELSEYE_CONNECT_PENDING_KEY]);
-    const at = store[WHEELSEYE_CONNECT_PENDING_KEY];
-    return typeof at === 'number' && Date.now() - at < WHEELSEYE_CONNECT_PENDING_TTL_MS;
+    const value = store[WHEELSEYE_CONNECT_PENDING_KEY];
+    if (!value || typeof value !== 'object' || !Array.isArray(value.blockedTabIds)) return;
+    if (!value.blockedTabIds.includes(tabId)) return;
+    await chrome.storage.session.set({
+      [WHEELSEYE_CONNECT_PENDING_KEY]: {
+        ...value,
+        blockedTabIds: value.blockedTabIds.filter((id) => id !== tabId),
+      },
+    });
+  } catch {
+    // best effort: a blocked tab stays blocked
+  }
+}
+
+/**
+ * True iff Connect was pressed within the TTL and this tab may use it.
+ * Without a tabId only the TTL is checked. A plain number (old format) is
+ * not a valid consent.
+ */
+export async function connectPendingFresh(tabId) {
+  try {
+    const store = await chrome.storage.session.get([WHEELSEYE_CONNECT_PENDING_KEY]);
+    const value = store[WHEELSEYE_CONNECT_PENDING_KEY];
+    if (!value || typeof value !== 'object' || typeof value.at !== 'number') return false;
+    if (Date.now() - value.at >= WHEELSEYE_CONNECT_PENDING_TTL_MS) return false;
+    if (tabId !== undefined && tabId !== null) {
+      const blocked = Array.isArray(value.blockedTabIds) ? value.blockedTabIds : [];
+      if (blocked.includes(tabId)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -227,6 +267,25 @@ export async function clearConnectPending() {
   } catch {
     // best effort: the flag self-expires after the TTL regardless
   }
+}
+
+/**
+ * A WheelsEye sign-in forwarded its session. Link it ONLY if the user's
+ * Connect is still armed and this tab is allowed to use it — a tab that was
+ * already open is skipped (without clearing the consent) so the sign-in the
+ * user is doing in the new tab still links.
+ * @param {number|undefined} tabId - id of the tab that sent the capture
+ * @param {{ token: string, oId: string }} session
+ */
+export async function handleWheelseyeSessionCaptured(tabId, session) {
+  if (!(await connectPendingFresh(tabId))) {
+    wheelseyeTel.info('WHEELSEYE_SESSION_CAPTURED ignored: no recent Connect');
+    return { success: false, skipped: true, reason: 'no_connect_pending' };
+  }
+  wheelseyeTel.info('WheelsEye session captured');
+  const linked = await linkWheelseyeSession(session);
+  if (linked.success) await clearConnectPending();
+  return linked;
 }
 
 async function sendBanner(tabId, banner) {
@@ -258,9 +317,9 @@ async function sendBanner(tabId, banner) {
  *                     fresh?: boolean }>}
  */
 export async function connectWheelseye({ fresh = false } = {}) {
-  // Arm the consent window: from here, a WheelsEye sign-in may auto-link for a
-  // few minutes. Pressing Connect is the user's explicit "yes".
-  await setConnectPending();
+  // A new Connect replaces any earlier consent: nothing stays armed from a
+  // previous attempt. The consent itself is armed later, in the fresh path.
+  await clearConnectPending();
 
   if (!fresh) {
     const ids = (await getTrackedWheelseyeTabs()).slice().reverse(); // newest first
@@ -344,8 +403,16 @@ async function connectWheelseyeFresh({ fresh = false } = {}) {
     };
   }
 
+  // The data is gone: arm the consent now, just before the new tab opens.
+  // Tabs that were already open are blocked — their session predates the wipe.
+  await setConnectPending();
+
   const opened = await openWheelseyeForSignIn();
-  if (!opened.success) return { success: false, state: 'FAILED', error: opened.error };
+  if (!opened.success) {
+    // No tab opened → no sign-in can happen → leave nothing armed.
+    await clearConnectPending();
+    return { success: false, state: 'FAILED', error: opened.error };
+  }
   wheelseyeTel.info('WheelsEye fresh connect: site data cleared, new tab opened');
   // `fresh` is echoed only when the caller asked for it: the popup words the
   // "other account" message differently from the plain Connect.

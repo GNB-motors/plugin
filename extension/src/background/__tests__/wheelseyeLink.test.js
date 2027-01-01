@@ -263,7 +263,8 @@ describe('wheelseyeLink', () => {
       const mod = await setup();
       expect(await mod.connectPendingFresh()).toBe(false);
 
-      // connectWheelseye arms it (no tabs → opens WheelsEye).
+      // connectWheelseye with no usable tab → fresh path: the data is cleared
+      // first, the consent is armed afterwards (no tabs → opens WheelsEye).
       await mod.connectWheelseye();
       expect(await mod.connectPendingFresh()).toBe(true);
 
@@ -274,8 +275,97 @@ describe('wheelseyeLink', () => {
     it('expires after the TTL', async () => {
       const mod = await setup();
       // Stamp a Connect from 11 minutes ago.
-      session.wheelseyeConnectPending = Date.now() - 11 * 60 * 1000;
+      session.wheelseyeConnectPending = { at: Date.now() - 11 * 60 * 1000, blockedTabIds: [] };
       expect(await mod.connectPendingFresh()).toBe(false);
+    });
+
+    it('treats an old plain-number value as not pending', async () => {
+      const mod = await setup();
+      // The old format: a bare timestamp, no blocked-tab list.
+      session.wheelseyeConnectPending = Date.now();
+      expect(await mod.connectPendingFresh()).toBe(false);
+      expect(await mod.connectPendingFresh(5)).toBe(false);
+    });
+  });
+
+  // ── late arming + tabs that were already open ────────────────────────────
+  describe('consent arming and blocked tabs', () => {
+    it('fails and leaves nothing armed when the data cannot be cleared', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
+      const mod = await setup();
+      chrome.browsingData.remove.mockRejectedValueOnce(new Error('no permission'));
+
+      const result = await mod.connectWheelseye({ fresh: true });
+
+      expect(result.success).toBe(false);
+      expect(result.state).toBe('FAILED');
+      // Nothing armed → a later capture is skipped.
+      expect(await mod.connectPendingFresh()).toBe(false);
+      const capture = await mod.handleWheelseyeSessionCaptured(99, { token: 't', oId: 'o' });
+      expect(capture).toMatchObject({ success: false, skipped: true, reason: 'no_connect_pending' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('fails and leaves nothing armed when the new tab cannot be opened', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-9' }));
+      const mod = await setup();
+      chrome.tabs.create.mockRejectedValueOnce(new Error('no tabs'));
+
+      const result = await mod.connectWheelseye({ fresh: true });
+
+      expect(result.success).toBe(false);
+      expect(result.state).toBe('FAILED');
+      expect(await mod.connectPendingFresh()).toBe(false);
+      const capture = await mod.handleWheelseyeSessionCaptured(99, { token: 't', oId: 'o' });
+      expect(capture).toMatchObject({ success: false, skipped: true, reason: 'no_connect_pending' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('skips a capture from a tab that was already open, then links the new tab', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-7' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5); // the old, already-open tab
+
+      const result = await mod.connectWheelseye({ fresh: true });
+      expect(result.state).toBe('WAITING');
+
+      // The old tab signs in first: skipped, and the consent stays armed.
+      const skipped = await mod.handleWheelseyeSessionCaptured(5, { token: 'old', oId: 'o-old' });
+      expect(skipped).toMatchObject({ success: false, skipped: true, reason: 'no_connect_pending' });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await mod.connectPendingFresh(99)).toBe(true);
+
+      // The new tab signs in: that is the one the user asked for.
+      const linked = await mod.handleWheelseyeSessionCaptured(99, { token: 'new', oId: 'o-new' });
+      expect(linked).toMatchObject({ success: true, accountId: 'acc-7' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('links a blocked tab that loaded a WheelsEye page again', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-8' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      await mod.connectWheelseye({ fresh: true });
+
+      // The tab reloaded a WheelsEye page AFTER the data was cleared → its
+      // sign-in is a new one and may use the armed consent.
+      await mod.trackWheelseyeTab(5);
+
+      const linked = await mod.handleWheelseyeSessionCaptured(5, { token: 't', oId: 'o' });
+      expect(linked).toMatchObject({ success: true, accountId: 'acc-8' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('links a capture from a tab that was never seen before', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-6' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      await mod.connectWheelseye({ fresh: true });
+
+      // A sign-in that continues in another new tab still links.
+      const linked = await mod.handleWheelseyeSessionCaptured(1234, { token: 't', oId: 'o' });
+      expect(linked).toMatchObject({ success: true, accountId: 'acc-6' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -399,6 +489,8 @@ describe('wheelseyeLink', () => {
       expect(chrome.tabs.create).not.toHaveBeenCalled();
       expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
       expect(fetchMock).not.toHaveBeenCalled();
+      // The wipe failed → the consent is never armed.
+      expect(await mod.connectPendingFresh()).toBe(false);
     });
 
     it('without fresh: browsing data is never touched and the open tab links as before', async () => {
