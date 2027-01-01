@@ -356,6 +356,34 @@ describe('wheelseyeLink', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it('a tab reload during a link never brings a used consent back', async () => {
+      fetchMock = vi.fn(() => okJson({ accountId: 'acc-5' }));
+      const mod = await setup();
+      await mod.trackWheelseyeTab(5);
+      await mod.connectWheelseye({ fresh: true });
+
+      // Hold the unblock between its read and its write, and clear meanwhile.
+      const realGet = chrome.storage.session.get;
+      let release;
+      const held = new Promise((resolve) => {
+        release = resolve;
+      });
+      chrome.storage.session.get = vi.fn(async (keys) => {
+        const value = await realGet(keys);
+        if (keys.includes('wheelseyeConnectPending')) await held;
+        return value;
+      });
+      const reload = mod.trackWheelseyeTab(5);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const cleared = mod.clearConnectPending();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      release();
+      await Promise.all([reload, cleared]);
+      chrome.storage.session.get = realGet;
+
+      expect(await mod.connectPendingFresh(5)).toBe(false);
+    });
+
     it('links a capture from a tab that was never seen before', async () => {
       fetchMock = vi.fn(() => okJson({ accountId: 'acc-6' }));
       const mod = await setup();

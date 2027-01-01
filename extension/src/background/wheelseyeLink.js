@@ -210,34 +210,47 @@ export async function untrackWheelseyeTab(tabId) {
 const WHEELSEYE_CONNECT_PENDING_KEY = 'wheelseyeConnectPending';
 const WHEELSEYE_CONNECT_PENDING_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
+// Consent writes run one at a time: unblocking a tab is a read then a write, and
+// must not write back a consent that a finished link cleared in between.
+let _consentChain = Promise.resolve();
+function withConsentLock(fn) {
+  const next = _consentChain.then(fn, fn);
+  _consentChain = next.catch(() => {});
+  return next;
+}
+
 /** Arm the consent window; the tabs open right now may not use it. */
 async function setConnectPending() {
-  try {
-    const blockedTabIds = await getTrackedWheelseyeTabs();
-    await chrome.storage.session.set({
-      [WHEELSEYE_CONNECT_PENDING_KEY]: { at: Date.now(), blockedTabIds },
-    });
-  } catch {
-    // session storage unavailable: auto-link simply won't fire (safe default)
-  }
+  return withConsentLock(async () => {
+    try {
+      const blockedTabIds = await getTrackedWheelseyeTabs();
+      await chrome.storage.session.set({
+        [WHEELSEYE_CONNECT_PENDING_KEY]: { at: Date.now(), blockedTabIds },
+      });
+    } catch {
+      // session storage unavailable: auto-link simply won't fire (safe default)
+    }
+  });
 }
 
 /** A blocked tab loaded a page again → it may use the armed consent. */
 async function unblockTabFromConsent(tabId) {
-  try {
-    const store = await chrome.storage.session.get([WHEELSEYE_CONNECT_PENDING_KEY]);
-    const value = store[WHEELSEYE_CONNECT_PENDING_KEY];
-    if (!value || typeof value !== 'object' || !Array.isArray(value.blockedTabIds)) return;
-    if (!value.blockedTabIds.includes(tabId)) return;
-    await chrome.storage.session.set({
-      [WHEELSEYE_CONNECT_PENDING_KEY]: {
-        ...value,
-        blockedTabIds: value.blockedTabIds.filter((id) => id !== tabId),
-      },
-    });
-  } catch {
-    // best effort: a blocked tab stays blocked
-  }
+  return withConsentLock(async () => {
+    try {
+      const store = await chrome.storage.session.get([WHEELSEYE_CONNECT_PENDING_KEY]);
+      const value = store[WHEELSEYE_CONNECT_PENDING_KEY];
+      if (!value || typeof value !== 'object' || !Array.isArray(value.blockedTabIds)) return;
+      if (!value.blockedTabIds.includes(tabId)) return;
+      await chrome.storage.session.set({
+        [WHEELSEYE_CONNECT_PENDING_KEY]: {
+          ...value,
+          blockedTabIds: value.blockedTabIds.filter((id) => id !== tabId),
+        },
+      });
+    } catch {
+      // best effort: a blocked tab stays blocked
+    }
+  });
 }
 
 /**
@@ -262,11 +275,13 @@ export async function connectPendingFresh(tabId) {
 }
 
 export async function clearConnectPending() {
-  try {
-    await chrome.storage.session.remove(WHEELSEYE_CONNECT_PENDING_KEY);
-  } catch {
-    // best effort: the flag self-expires after the TTL regardless
-  }
+  return withConsentLock(async () => {
+    try {
+      await chrome.storage.session.remove(WHEELSEYE_CONNECT_PENDING_KEY);
+    } catch {
+      // best effort: the flag self-expires after the TTL regardless
+    }
+  });
 }
 
 /**
