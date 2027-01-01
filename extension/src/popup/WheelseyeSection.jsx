@@ -80,10 +80,13 @@ export default function WheelseyeSection({ showToast, confirm, style }) {
     refreshStatus();
   }, [refreshStatus]);
 
-  const handleConnect = async () => {
+  const handleConnect = async (fresh = false) => {
     setConnecting(true);
     try {
-      const res = await chrome.runtime.sendMessage({ type: 'WHEELSEYE_ENABLE' });
+      const res = await chrome.runtime.sendMessage({
+        type: 'WHEELSEYE_ENABLE',
+        fresh: fresh === true,
+      });
       const { text, kind } = describeConnectResult(res);
       showToast(text, kind);
       if (res?.state === 'LINKED') await refreshStatus();
@@ -156,13 +159,21 @@ export default function WheelseyeSection({ showToast, confirm, style }) {
         <button
           type="button"
           className="btn btn--primary btn--block"
-          onClick={handleConnect}
+          onClick={() => handleConnect(false)}
           disabled={connecting}
         >
           {connecting ? 'Connecting…' : 'Connect WheelsEye'}
         </button>
+        <button
+          type="button"
+          className="btn btn--sm btn--secondary btn--block"
+          onClick={() => handleConnect(true)}
+          disabled={connecting}
+        >
+          Use a different WheelsEye account
+        </button>
         <p className="prov-hint">
-          Signed in already? Connect uses that tab for 10 minutes after sign-in.
+          Don't press Sign out in WheelsEye. It disconnects that account from GNB.
         </p>
       </div>
     );
@@ -180,7 +191,13 @@ export default function WheelseyeSection({ showToast, confirm, style }) {
           ))}
         </div>
         <footer className="prov-foot">
-          <span className="prov-foot-note">Vehicles update every few minutes.</span>
+          <div className="prov-foot-text">
+            <span className="prov-foot-note">Vehicles update every few minutes.</span>
+            <span className="prov-foot-note">
+              Don't press Sign out in WheelsEye. It disconnects the account here. Use Add for
+              another account.
+            </span>
+          </div>
           <button
             type="button"
             className="btn btn--sm btn--secondary"
@@ -215,7 +232,7 @@ export default function WheelseyeSection({ showToast, confirm, style }) {
           <button
             type="button"
             className="btn btn--sm btn--ghost"
-            onClick={handleConnect}
+            onClick={() => handleConnect(true)}
             disabled={connecting}
           >
             <IconPlus /> Add

@@ -59,9 +59,16 @@ describe('wheelseyeModel.describeConnectResult', () => {
     expect(r.text).toMatch(/connected/i);
     expect(r.text).toMatch(/can't renew/i);
   });
-  it('WAITING focused vs opened differ', () => {
-    expect(describeConnectResult({ state: 'WAITING', tab: 'focused' }).text).toMatch(/your wheelseye tab/i);
+  it('WAITING (opened) says WheelsEye is open', () => {
     expect(describeConnectResult({ state: 'WAITING', tab: 'opened' }).text).toMatch(/is open/i);
+    expect(describeConnectResult({ state: 'WAITING', tab: 'opened' }).text).toMatch(
+      /sign in there and gnb edge connects by itself/i
+    );
+  });
+  it('WAITING fresh ("Add") asks for the other account', () => {
+    expect(describeConnectResult({ state: 'WAITING', tab: 'opened', fresh: true }).text).toBe(
+      'WheelsEye is open. Sign in with the other account.'
+    );
   });
   it('anything else is an error sentence', () => {
     expect(describeConnectResult({ error: 'boom' }).kind).toBe('err');

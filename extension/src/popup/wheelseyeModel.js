@@ -56,7 +56,8 @@ export function describeWheelseyeProblem(status, message) {
 /**
  * One sentence for the result of the popup's Connect WheelsEye
  * (background connectWheelseye()).
- * @param {{ success?: boolean, state?: string, tab?: string, error?: string } | null | undefined} res
+ * @param {{ success?: boolean, state?: string, tab?: string, error?: string,
+ *           fresh?: boolean } | null | undefined} res
  * @returns {{ text: string, kind: 'ok'|'err'|'' }}
  */
 export function describeConnectResult(res) {
@@ -67,9 +68,13 @@ export function describeConnectResult(res) {
         kind: 'ok',
       };
     case 'WAITING':
-      return res.tab === 'focused'
-        ? { text: 'Sign in on your WheelsEye tab. GNB Edge connects as soon as you do.', kind: '' }
-        : { text: 'WheelsEye is open. Sign in there and GNB Edge connects by itself.', kind: '' };
+      // Fresh = "Add" / "Use a different account": WheelsEye's browser data was
+      // cleared, so the login form is waiting for the other account. The
+      // already-linked account keeps working.
+      if (res.fresh) {
+        return { text: 'WheelsEye is open. Sign in with the other account.', kind: '' };
+      }
+      return { text: 'WheelsEye is open. Sign in there and GNB Edge connects by itself.', kind: '' };
     default:
       return {
         text: describeWheelseyeProblem(null, res?.error) || 'Could not connect WheelsEye',
