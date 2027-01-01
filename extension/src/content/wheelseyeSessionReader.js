@@ -11,10 +11,30 @@
  * captured token simply wins, and the last-seen `oId` is remembered.
  */
 
-import { showGnbBanner } from './gnbBanner.js';
+import { showGnbBanner, showGnbCard } from './gnbBanner.js';
 import { wheelseyeLinkedBanner, wheelseyeFailureBanner } from '../shared/linkBanners.js';
 
 const WHEELSEYE_ORIGIN = 'https://wheelseye.com';
+
+// Card buttons and the countdown ask the background to act; it decides
+// whether this tab is one GNB Edge opened and may be closed.
+function sendConnectTabAction(action) {
+  try {
+    Promise.resolve(chrome.runtime.sendMessage({ type: 'CONNECT_TAB_ACTION', action })).catch(
+      () => {}
+    );
+  } catch {
+    // Background worker unavailable
+  }
+}
+
+function showCard(card) {
+  showGnbCard({
+    ...card,
+    onAction: sendConnectTabAction,
+    onCountdownEnd: () => sendConnectTabAction('close'),
+  });
+}
 
 // The freshest captured session. Token always updates; oId is only known once a
 // login response has been seen, so it is kept across token-only updates.
@@ -62,7 +82,8 @@ async function forwardSession(session) {
   // No Connect pending: the background declined to link this sign-in. Stay
   // silent — the user didn't ask to connect it, so don't show a banner.
   if (result?.skipped) return;
-  if (result?.success) showGnbBanner(wheelseyeLinkedBanner());
+  if (result?.card) showCard(result.card);
+  else if (result?.success) showGnbBanner(wheelseyeLinkedBanner());
   else showGnbBanner(wheelseyeFailureBanner(result));
 }
 
@@ -74,6 +95,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === 'GNB_BANNER' && message.banner) {
     showGnbBanner(message.banner);
+    sendResponse({ success: true });
+    return false;
+  }
+  if (message?.type === 'GNB_CARD' && message.card) {
+    showCard(message.card);
     sendResponse({ success: true });
     return false;
   }

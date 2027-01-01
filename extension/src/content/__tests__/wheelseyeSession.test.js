@@ -160,11 +160,13 @@ describe('wheelseyeSessionReader (real module)', () => {
   let onRuntimeMessage;
   let sent; // captured WHEELSEYE_SESSION_CAPTURED messages
   let banners;
+  let cards;
   let reply; // what the background answers
 
   async function loadReader() {
     sent = [];
     banners = [];
+    cards = [];
     reply = { success: true, accountId: 'a1' };
     const win = {
       addEventListener: (type, fn) => {
@@ -184,7 +186,11 @@ describe('wheelseyeSessionReader (real module)', () => {
       },
     });
     vi.resetModules();
-    vi.doMock('../gnbBanner.js', () => ({ showGnbBanner: (b) => banners.push(b), hideGnbBanner: () => {} }));
+    vi.doMock('../gnbBanner.js', () => ({
+      showGnbBanner: (b) => banners.push(b),
+      hideGnbBanner: () => {},
+      showGnbCard: (c) => cards.push(c),
+    }));
     await import('../wheelseyeSessionReader.js');
     return win;
   }

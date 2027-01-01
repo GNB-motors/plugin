@@ -37,8 +37,17 @@ import {
   untrackWheelseyeTab,
   refreshWheelseyeStatus,
   unlinkWheelseye,
+  clearConnectPending,
   handleWheelseyeSessionCaptured,
 } from './wheelseyeLink.js';
+import { readConnectTab, forgetConnectTab, markConnectTabLinked } from '../shared/connectTabs.js';
+import { connectGuideCard, connectDoneCard } from '../shared/linkBanners.js';
+import {
+  processStatus,
+  resetDrops,
+  handleDropButton,
+  handleDropClick,
+} from './accountDrops.js';
 import { getStorage, setStorage, removeStorage } from './utils.js';
 import { getLogs, clearLogs, createLogger } from './logger.js';
 import { login, logout, isAuthenticated, backendFetch, fetchStatus } from './backendApi.js';
@@ -127,6 +136,14 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       const authed = await isAuthenticated();
       if (authed) {
         await getCachedFleetEdgeStatus();
+        // iALERT and WheelsEye are polled only when the user has accounts there.
+        const store = await getStorage(['ialertAccounts', 'wheelseyeAccounts']);
+        if (store.ialertAccounts?.length) {
+          await processStatus('ialert', await refreshIalertStatus());
+        }
+        if (store.wheelseyeAccounts?.length) {
+          await processStatus('wheelseye', await refreshWheelseyeStatus());
+        }
       }
     } catch {
       // Silently ignore — will retry next cycle
@@ -193,6 +210,65 @@ const isIalertSender = (sender) => isSenderFrom(sender, 'https://ialert.ashokley
 const isWheelseyeSender = (sender) => isSenderFrom(sender, 'https://wheelseye.com');
 const isFleetEdgeSender = (sender) => isSenderFrom(sender, 'https://fleetedge.home.tatamotors');
 
+/** Which portal a content-script message came from, or null if we don't know. */
+function senderProvider(sender) {
+  if (isIalertSender(sender)) return 'ialert';
+  if (isWheelseyeSender(sender)) return 'wheelseye';
+  if (isFleetEdgeSender(sender)) return 'fleetedge';
+  return null;
+}
+
+// A closed tab can no longer be one we opened for connecting.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  forgetConnectTab(tabId).catch(() => {});
+});
+
+// ─── Drop notifications ──────────────────────────────────────────────────────
+// "Reconnect" starts the same flow as the popup's Connect for that provider.
+function connectForDrop(provider, accountId) {
+  if (provider === 'fleetedge') return reconnectFleetEdgeAccount(accountId);
+  if (provider === 'ialert') return connectIalert();
+  // Reconnect from a notification must not reuse a signed-in WheelsEye session
+  // belonging to another account, so it always starts a clean sign-in.
+  if (provider === 'wheelseye') return connectWheelseye({ fresh: true });
+  return connectWheelseye();
+}
+chrome.notifications?.onButtonClicked?.addListener?.((id, buttonIndex) => {
+  handleDropButton(id, buttonIndex, connectForDrop).catch(() => {});
+});
+chrome.notifications?.onClicked?.addListener?.((id) => {
+  handleDropClick(id).catch(() => {});
+});
+
+/**
+ * Card for a sign-in tab we opened. A tab the user opened gets nothing.
+ * After the portal navigates we show the success card again, never the guide:
+ * the sign-in is already used up.
+ */
+async function sendTabCard(sender, provider, portal) {
+  const tabId = sender?.tab?.id;
+  const entry = await readConnectTab(tabId);
+  if (!entry || entry.provider !== provider) return;
+  let card;
+  if (entry.linked) {
+    // FleetEdge never gets "Keep open": an open portal page would renew the login.
+    if (provider === 'fleetedge') return;
+    card = connectDoneCard({ ...entry.linked, keepOpen: true });
+  } else if (provider === 'fleetedge') {
+    card = connectGuideCard(portal, {
+      lastStep: 'Open GNB Edge and press Connect',
+      warning: false,
+    });
+  } else {
+    card = connectGuideCard(portal);
+  }
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'GNB_CARD', card });
+  } catch {
+    // best effort: the popup still explains what to do
+  }
+}
+
 // A closed tab can no longer be asked for an iALERT session.
 chrome.tabs.onRemoved.addListener((tabId) => {
   untrackIalertTab(tabId).catch(() => {});
@@ -219,6 +295,7 @@ async function handleMessage(message, sender) {
       await logout();
       resetTriggerCooldownState();
       invalidateStatusCache();
+      await resetDrops();
       chrome.action.setBadgeText({ text: '' });
       return { success: true };
     }
@@ -257,25 +334,31 @@ async function handleMessage(message, sender) {
           : Promise.resolve(cachedFe),
       ]);
 
+      // A failed backend status must not be reported as "0 of everything".
+      const metrics = backendStatus
+        ? {
+            pending: backendStatus.pending ?? 0,
+            inProgress: backendStatus.inProgress ?? 0,
+            completed: backendStatus.completed ?? 0,
+            flagged: backendStatus.flagged ?? 0,
+            noData: backendStatus.noData ?? 0,
+          }
+        : null;
+
       return {
         authenticated: !!store.authToken,
         user: store.authUser || null,
         backendUrl: store.backendUrl || null,
         fleetEdge: {
           accounts: feStatus.accounts || [],
+          error: feStatus.error || null,
           pull: {
             lastRunAt: feStatus.pull?.lastRunAt || backendStatus?.pullStatus?.lastRunAt || null,
             nextRunAt: feStatus.pull?.nextRunAt || backendStatus?.pullStatus?.nextRunAt || null,
             pullingNow: (backendStatus?.inProgress ?? 0) > 0,
           },
         },
-        metrics: {
-          pending: backendStatus?.pending ?? 0,
-          inProgress: backendStatus?.inProgress ?? 0,
-          completed: backendStatus?.completed ?? 0,
-          flagged: backendStatus?.flagged ?? 0,
-          noData: backendStatus?.noData ?? 0,
-        },
+        metrics,
         backendStatus,
       };
     }
@@ -349,6 +432,16 @@ async function handleMessage(message, sender) {
       return completeFleetEdgeLink();
     }
 
+    case 'FLEETEDGE_TAB_READY': {
+      // A FleetEdge page loaded. Only a tab we opened gets the guide card, and
+      // only while no link has been made on it.
+      if (sender.id !== chrome.runtime.id || !isFleetEdgeSender(sender)) {
+        return { success: false, error: 'Invalid sender' };
+      }
+      await sendTabCard(sender, 'fleetedge', 'FleetEdge');
+      return { success: true };
+    }
+
     case 'FLEETEDGE_REFRESH_ROTATED': {
       // Content script intercepted a browser-side refresh-token rotation.
       // Single-use tokens: push it so the backend's copy stays current.
@@ -384,6 +477,16 @@ async function handleMessage(message, sender) {
           // notifications are a convenience only
         }
       }
+      // Only a tab we opened gets the closing card and countdown.
+      if (linked.success && (await readConnectTab(sender.tab?.id))) {
+        const done = {
+          portal: 'iALERT',
+          accountName: linked.accountName || null,
+          truckCount: linked.vehicleCount,
+        };
+        await markConnectTabLinked(sender.tab?.id, done);
+        return { ...linked, card: connectDoneCard(done) };
+      }
       return linked;
     }
 
@@ -393,6 +496,7 @@ async function handleMessage(message, sender) {
         return { success: false, error: 'Invalid sender' };
       }
       await trackIalertTab(sender.tab?.id);
+      await sendTabCard(sender, 'ialert', 'iALERT');
       return { success: true };
     }
 
@@ -460,6 +564,16 @@ async function handleMessage(message, sender) {
           // notifications are a convenience only
         }
       }
+      // Only a tab we opened gets the closing card and countdown.
+      if (linked.success && (await readConnectTab(sender.tab?.id))) {
+        const done = {
+          portal: 'WheelsEye',
+          accountName: linked.accountName || null,
+          truckCount: linked.vehicleCount,
+        };
+        await markConnectTabLinked(sender.tab?.id, done);
+        return { ...linked, card: connectDoneCard(done) };
+      }
       return linked;
     }
 
@@ -468,6 +582,7 @@ async function handleMessage(message, sender) {
         return { success: false, error: 'Invalid sender' };
       }
       await trackWheelseyeTab(sender.tab?.id);
+      await sendTabCard(sender, 'wheelseye', 'WheelsEye');
       return { success: true };
     }
 
@@ -555,6 +670,7 @@ async function handleMessage(message, sender) {
 
       // G-3: Reset in-memory notification set so the next user's session starts clean.
       resetNotifiedAccounts();
+      await resetDrops();
 
       await removeStorage([
         'authToken',
@@ -577,6 +693,41 @@ async function handleMessage(message, sender) {
       chrome.action.setBadgeText({ text: '' });
       logger.info('All data cleared');
       return { success: true };
+    }
+
+    // ─── Guide card buttons on a sign-in tab we opened ────────────────────
+    case 'CONNECT_TAB_ACTION': {
+      const provider = senderProvider(sender);
+      const tabId = sender?.tab?.id;
+      const action = message.action;
+      const entry = await readConnectTab(tabId);
+      // Only ever act on the tab that sent this, and only if we opened it.
+      if (sender.id !== chrome.runtime.id || !provider || !entry || entry.provider !== provider) {
+        return { success: false, error: 'Not a GNB Edge tab' };
+      }
+      if (!['close', 'keep', 'cancel'].includes(action)) {
+        return { success: false, error: 'Unknown action' };
+      }
+      // FleetEdge after a link: the shared sign-in must be cleared whichever
+      // button it was, or an open portal page renews the login behind our back.
+      // Before a link there is nothing to clear: Cancel just closes the tab.
+      if (provider === 'fleetedge' && entry.linked) {
+        await forgetConnectTab(tabId);
+        return completeFleetEdgeLink();
+      }
+      if (action === 'cancel' && provider === 'wheelseye') {
+        await clearConnectPending();
+      }
+      await forgetConnectTab(tabId);
+      if (action === 'keep') return { success: true, kept: true };
+      // Close the tab only. Portal data is never cleared here: that would
+      // sign the account out.
+      try {
+        await chrome.tabs.remove(tabId);
+      } catch {
+        // the user already closed it
+      }
+      return { success: true, closed: true };
     }
 
     // ─── LEMU Telemetry Messages ─────────────────────────────────────────

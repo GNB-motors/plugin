@@ -15,6 +15,7 @@ import { createLogger } from './logger.js';
 import { getStorage, setStorage } from './utils.js';
 import { backendFetch } from './backendApi.js';
 import { createLayerLogger, LAYERS } from './telemetry.js';
+import { openConnectTab } from '../shared/connectTabs.js';
 import {
   wheelseyeLinkedBanner,
   wheelseyeFailureBanner,
@@ -47,14 +48,14 @@ export function withLinkLock(fn) {
  * permission.
  */
 export async function openWheelseyeForSignIn() {
-  try {
-    await chrome.tabs.create({ url: `${WHEELSEYE_ORIGIN}/` });
-    wheelseyeTel.info('Opened WheelsEye for sign-in');
-    return { success: true };
-  } catch (err) {
-    wheelseyeTel.error('Failed to open WheelsEye', { error: err.message });
-    return { success: false, error: err.message };
+  // The tab id is saved so only this tab can be closed or given a countdown.
+  const opened = await openConnectTab('wheelseye', `${WHEELSEYE_ORIGIN}/`);
+  if (!opened.success) {
+    wheelseyeTel.error('Failed to open WheelsEye', { error: opened.error });
+    return { success: false, error: opened.error };
   }
+  wheelseyeTel.info('Opened WheelsEye for sign-in');
+  return { success: true };
 }
 
 /**

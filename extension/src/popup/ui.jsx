@@ -142,3 +142,23 @@ export function RowMenu({ label, items }) {
     </div>
   );
 }
+
+const MARKS = {
+  fleetedge: { text: 'TATA', color: '#1b4b8f', size: 10 },
+  ialert: { text: 'AL', color: '#b3261e', size: 13 },
+  wheelseye: { text: 'WE', color: '#0f6e63', size: 13 },
+};
+
+/** The square portal mark on rows, pickers and the account screen. */
+export function ProviderMark({ provider, size = 36 }) {
+  const m = MARKS[provider] || MARKS.fleetedge;
+  return (
+    <span
+      className="prov-mark"
+      aria-hidden="true"
+      style={{ width: size, height: size, background: m.color, fontSize: m.size }}
+    >
+      {m.text}
+    </span>
+  );
+}

@@ -62,6 +62,7 @@ function buildReader() {
   };
   sandbox.window = fakeWindow;
   sandbox.showGnbBanner = vi.fn();
+  sandbox.showGnbCard = vi.fn();
   sandbox.Promise = Promise;
   // `window.addEventListener` is referenced via bare `window` in the source,
   // but the script also uses bare `window.addEventListener` at top level via

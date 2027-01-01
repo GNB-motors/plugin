@@ -9,7 +9,7 @@
  */
 
 import { decryptAes192Cbc } from './aes192cbc.js';
-import { showGnbBanner } from './gnbBanner.js';
+import { showGnbBanner, showGnbCard } from './gnbBanner.js';
 
 let interceptedToken = null;
 let interceptedFleetId = null;
@@ -88,6 +88,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }
           }
         : undefined,
+    });
+    sendResponse({ success: true });
+    return false;
+  }
+  // Guide / success card, only ever sent to a tab GNB Edge opened.
+  if (message?.type === 'GNB_CARD' && message.card && sender?.id === chrome.runtime.id) {
+    showGnbCard({
+      ...message.card,
+      onAction: (action) => {
+        try {
+          Promise.resolve(
+            chrome.runtime.sendMessage({ type: 'CONNECT_TAB_ACTION', action })
+          ).catch(() => {});
+        } catch {
+          // Background worker unavailable
+        }
+      },
+      onCountdownEnd: () => {
+        try {
+          Promise.resolve(
+            chrome.runtime.sendMessage({ type: 'CONNECT_TAB_ACTION', action: 'close' })
+          ).catch(() => {});
+        } catch {
+          // Background worker unavailable
+        }
+      },
     });
     sendResponse({ success: true });
     return false;
@@ -346,4 +372,12 @@ function fallbackLocalStorageScan() {
     exp: bestJwt.payload ? bestJwt.payload.exp : null,
     foundIn: bestJwt.key,
   };
+}
+
+// Tell the background this tab is ready. It answers with a guide card only if
+// it opened this tab itself; a tab the user opened gets nothing.
+try {
+  Promise.resolve(chrome.runtime.sendMessage({ type: 'FLEETEDGE_TAB_READY' })).catch(() => {});
+} catch {
+  // Background worker unavailable
 }

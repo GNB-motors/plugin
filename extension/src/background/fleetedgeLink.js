@@ -10,6 +10,7 @@
 
 import { createLogger } from './logger.js';
 import { getStorage, setStorage, checkTokenExpiry, deriveAccountStatus } from './utils.js';
+import { processStatus } from './accountDrops.js';
 import { backendFetch } from './backendApi.js';
 import { createLayerLogger, LAYERS } from './telemetry.js';
 import {
@@ -28,9 +29,6 @@ const FLEETEDGE_ORIGIN = 'https://fleetedge.home.tatamotors';
 const FLEETEDGE_WILDCARD = `${FLEETEDGE_ORIGIN}/*`;
 const CVP_AUTH_ORIGIN = 'https://cvpauth.api.tatamotors';
 const CVP_AUTH_WILDCARD = `${CVP_AUTH_ORIGIN}/*`;
-
-// Track which accounts have already triggered a notification this session
-const _notifiedExpiredAccounts = new Set();
 
 // H-4: Serialize all read-modify-write flows touching FleetEdge account storage.
 // Popup-driven connect/disconnect/rename and alarm-driven status refresh can
@@ -120,25 +118,6 @@ function updateBadge(accounts) {
   } else {
     chrome.action.setBadgeText({ text: '✓' });
     chrome.action.setBadgeBackgroundColor({ color: '#22c55e' });
-  }
-}
-
-function notifyExpiredAccounts(accounts) {
-  const now = Date.now();
-  for (const acc of accounts) {
-    const s = deriveAccountStatus(acc, now);
-    if (s === 'expired' && !_notifiedExpiredAccounts.has(acc.accountId)) {
-      _notifiedExpiredAccounts.add(acc.accountId);
-      chrome.notifications.create(`fe-expired-${acc.accountId}`, {
-        type: 'basic',
-        iconUrl: 'icons/icon48.png',
-        title: 'FleetEdge session expired',
-        message: `Session for "${acc.friendlyName || acc.fleetId}" expired — open FleetEdge and reconnect.`,
-      });
-      feTel.warn('FleetEdge token expired — notification fired', { accountId: acc.accountId });
-    } else if (s !== 'expired' && _notifiedExpiredAccounts.has(acc.accountId)) {
-      _notifiedExpiredAccounts.delete(acc.accountId);
-    }
   }
 }
 
@@ -647,11 +626,9 @@ export async function disconnectFleetEdgeAccount(accountId) {
       const accounts = (store.fleetEdgeAccounts || []).filter((a) => a.accountId !== accountId);
       await setStorage({ fleetEdgeAccounts: accounts });
       updateBadge(accounts);
-      _notifiedExpiredAccounts.delete(accountId);
     } else {
       await setStorage({ fleetEdgeAccounts: [], fleetEdgePull: null });
       chrome.action.setBadgeText({ text: '' });
-      _notifiedExpiredAccounts.clear();
     }
 
     feTel.info('FleetEdge disconnected', { accountId });
@@ -668,12 +645,10 @@ export async function disconnectFleetEdge() {
 }
 
 /**
- * Reset in-memory notification tracking (called by CLEAR_ALL so a new session
- * doesn't suppress notifications for the next user on this Chrome profile).
+ * Kept for CLEAR_ALL callers. Drop notifications now live in accountDrops.js
+ * and are cleared there, so there is nothing left to reset here.
  */
-export function resetNotifiedAccounts() {
-  _notifiedExpiredAccounts.clear();
-}
+export function resetNotifiedAccounts() {}
 
 /**
  * Rename an account in local storage (optimistic).
@@ -708,7 +683,8 @@ async function _getFleetEdgeStatusInner() {
 
     await setStorage({ fleetEdgeAccounts: accounts, fleetEdgePull: pull });
     updateBadge(accounts);
-    notifyExpiredAccounts(accounts);
+    // One detector for all three providers; a failed call is handled in the catch.
+    await processStatus('fleetedge', { success: true, accounts });
 
     // Backend is reachable — flush any rotation that failed while offline.
     await flushPendingRefreshRotation();
@@ -721,6 +697,7 @@ async function _getFleetEdgeStatusInner() {
     return {
       accounts: store.fleetEdgeAccounts || [],
       pull: store.fleetEdgePull || {},
+      error: 'Could not check FleetEdge. Showing the last known status.',
     };
   }
 }

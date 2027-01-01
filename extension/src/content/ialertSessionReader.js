@@ -7,7 +7,7 @@
  * Keeps the freshest session by comparing the 10-digit epoch prefix of tokenValue.
  */
 
-import { showGnbBanner } from './gnbBanner.js';
+import { showGnbBanner, showGnbCard } from './gnbBanner.js';
 import {
   ialertConnectingBanner,
   ialertLinkedBanner,
@@ -15,6 +15,26 @@ import {
 } from '../shared/linkBanners.js';
 
 const IALERT_ORIGIN = 'https://ialert.ashokleyland.com';
+
+// Card buttons and the countdown ask the background to act; it decides
+// whether this tab is one GNB Edge opened and may be closed.
+function sendConnectTabAction(action) {
+  try {
+    Promise.resolve(chrome.runtime.sendMessage({ type: 'CONNECT_TAB_ACTION', action })).catch(
+      () => {}
+    );
+  } catch {
+    // Background worker unavailable
+  }
+}
+
+function showCard(card) {
+  showGnbCard({
+    ...card,
+    onAction: sendConnectTabAction,
+    onCountdownEnd: () => sendConnectTabAction('close'),
+  });
+}
 
 // Store the freshest session (keyed by tokenValue epoch prefix)
 let cachedSession = null;
@@ -94,7 +114,8 @@ async function forwardSession(session) {
   } catch (err) {
     result = { success: false, error: err?.message || 'GNB Edge is not responding' };
   }
-  if (result?.success) showGnbBanner(ialertLinkedBanner(result));
+  if (result?.card) showCard(result.card);
+  else if (result?.success) showGnbBanner(ialertLinkedBanner(result));
   else showGnbBanner(ialertFailureBanner(result));
 }
 
@@ -108,6 +129,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === 'GNB_BANNER' && message.banner) {
     showGnbBanner(message.banner);
+    sendResponse({ success: true });
+    return false;
+  }
+  if (message?.type === 'GNB_CARD' && message.card) {
+    showCard(message.card);
     sendResponse({ success: true });
     return false;
   }
