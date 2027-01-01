@@ -1,28 +1,20 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useId } from 'react';
 import './Popup.css';
 import { resetTransientState } from './lifecycle.js';
-import { useCountUp } from './useCountUp.js';
-import IalertSection from './IalertSection.jsx';
-import WheelseyeSection from './WheelseyeSection.jsx';
-import {
-  IconBack,
-  IconClose,
-  IconList,
-  IconLogout,
-  IconPlus,
-  IconRefresh,
-  IconSync,
-  Pill,
-  RowMenu,
-} from './ui.jsx';
-import { ago, until, minutesUntil, daysUntil } from './time.js';
+import { IconBack, IconList, IconRefresh, RowMenu } from './ui.jsx';
 import { toastDurationMs } from './toast.js';
+import { buildAccountsModel } from './accountsModel.js';
+import { describeConnectResult as describeIalertConnect } from './ialertModel.js';
+import { describeConnectResult as describeWheelseyeConnect } from './wheelseyeModel.js';
+import HomeScreen from './HomeScreen.jsx';
+import AccountScreen from './AccountScreen.jsx';
+import ConnectScreen from './ConnectScreen.jsx';
+import { openConnectTab } from '../shared/connectTabs.js';
 
 const AUTO_REFRESH_MS = 30_000;
 const MARK_SRC = '/icons/icon48.png';
 const FLEETEDGE_URL = 'https://fleetedge.home.tatamotors/';
 
-// ── helpers ───────────────────────────────────────────────────────────────────
 function useNow(intervalMs = 30_000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -32,277 +24,7 @@ function useNow(intervalMs = 30_000) {
   return now;
 }
 
-function deriveStatus(acc, nowMs) {
-  if (acc.status === 'NEEDS_REAUTH') return 'expired';
-  const exp = acc.expiresAt ? new Date(acc.expiresAt).getTime() : null;
-  if (exp == null) return 'linked';
-  const rem = (exp - nowMs) / 1000;
-  if (rem <= 0) return 'expired';
-  if (rem <= 3600) return 'expiring';
-  return 'linked';
-}
-
-const count = (n) => Number(n || 0).toLocaleString('en-IN');
-const plural = (n, one, many) => `${count(n)} ${n === 1 ? one : many}`;
-
-// ── FleetEdge ─────────────────────────────────────────────────────────────────
-
-function FleetEdgeAccountRow({ account, onAction, style }) {
-  const now = useNow();
-  const status = deriveStatus(account, now);
-  const [renaming, setRenaming] = useState(false);
-  const [draftName, setDraftName] = useState(account.friendlyName);
-  const [syncedName, setSyncedName] = useState(account.friendlyName);
-
-  // Re-sync the rename draft when the account's name changes from outside (adjusting state during render).
-  if (account.friendlyName !== syncedName) {
-    setSyncedName(account.friendlyName);
-    setDraftName(account.friendlyName);
-  }
-
-  const commitRename = () => {
-    setRenaming(false);
-    const trimmed = draftName.trim();
-    if (trimmed && trimmed !== account.friendlyName) {
-      onAction('renameAccount', { accountId: account.accountId, friendlyName: trimmed });
-    } else {
-      setDraftName(account.friendlyName);
-    }
-  };
-  const reconnect = () => onAction('reconnectAccount', { accountId: account.accountId });
-
-  const synced = ago(account.lastPullAt, now);
-  const mins = minutesUntil(account.expiresAt, now);
-  // The refresh chain ends ~90 days after login; after that someone has to sign
-  // in to FleetEdge again. Shown only in the last 30 days, never guessed.
-  const relinkDays = daysUntil(account.refreshExpiresAt, now);
-  const relinkSoon =
-    status === 'linked' && relinkDays != null && relinkDays >= 0 && relinkDays <= 30;
-
-  return (
-    <div className="acc" style={style}>
-      <div className="acc-main">
-        <div className="acc-name" title={account.fleetId || undefined}>
-          {renaming ? (
-            <input
-              autoFocus
-              aria-label="Account name"
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitRename();
-                if (e.key === 'Escape') {
-                  setDraftName(account.friendlyName);
-                  setRenaming(false);
-                }
-              }}
-            />
-          ) : (
-            account.friendlyName
-          )}
-        </div>
-        <div className="acc-meta">
-          {plural(account.vehicleCount ?? 0, 'vehicle', 'vehicles')}
-          {status === 'expiring'
-            ? ` · ends ${mins != null && mins > 0 ? `in ${mins} min` : 'soon'}`
-            : synced
-              ? ` · synced ${synced}`
-              : ''}
-        </div>
-        {relinkSoon && (
-          <div
-            className={`acc-note ${relinkDays <= 3 ? 'acc-note--crit' : relinkDays <= 14 ? 'acc-note--warn' : ''}`}
-            title="FleetEdge sign-ins last about 90 days. Sign in again before then to keep syncing."
-          >
-            {relinkDays === 0
-              ? 'Sign in to FleetEdge again today'
-              : `Sign in to FleetEdge again within ${relinkDays} ${relinkDays === 1 ? 'day' : 'days'}`}
-          </div>
-        )}
-      </div>
-      <div className="acc-side">
-        {status === 'linked' && <Pill tone="ok">Connected</Pill>}
-        {status === 'expiring' && (
-          <button
-            type="button"
-            className="btn btn--sm btn--warn-soft"
-            onClick={reconnect}
-            title="The session ends soon. Reconnect to keep syncing."
-          >
-            Renew
-          </button>
-        )}
-        {status === 'expired' && (
-          <button type="button" className="btn btn--sm btn--crit-soft" onClick={reconnect}>
-            Reconnect
-          </button>
-        )}
-        <RowMenu
-          label={`Options for ${account.friendlyName}`}
-          items={[
-            { label: 'Rename', onSelect: () => setRenaming(true) },
-            { label: 'Reconnect', onSelect: reconnect },
-            'divider',
-            {
-              label: 'Disconnect',
-              danger: true,
-              onSelect: () => onAction('disconnectAccount', { accountId: account.accountId }),
-            },
-          ]}
-        />
-      </div>
-    </div>
-  );
-}
-
-function FleetEdgeCard({ accounts, pull, onAction, style }) {
-  const now = useNow();
-  const hasActive = accounts.some((a) => deriveStatus(a, now) === 'linked');
-  const vehicles = accounts.reduce((n, a) => n + (a.vehicleCount ?? 0), 0);
-  const pulling = Boolean(pull?.pullingNow);
-  const last = ago(pull?.lastRunAt, now);
-  const next = until(pull?.nextRunAt, now);
-
-  let sub = 'Not connected';
-  if (accounts.length) {
-    sub = `${plural(accounts.length, 'account', 'accounts')} · ${plural(vehicles, 'vehicle', 'vehicles')}`;
-  }
-  const syncNote = pulling
-    ? 'Syncing now…'
-    : [last && `Synced ${last}`, next && next !== 'now' && `next ${next}`]
-        .filter(Boolean)
-        .join(' · ') || 'Waiting for the first sync';
-
-  return (
-    <section
-      className={`prov${pulling ? ' prov--busy' : ''}`}
-      aria-labelledby="prov-fe"
-      aria-busy={pulling}
-      style={style}
-    >
-      <header className="prov-head">
-        <span className="prov-logo prov-logo--tata" aria-hidden="true">
-          TATA
-        </span>
-        <div className="prov-title">
-          <div className="prov-name" id="prov-fe">
-            Tata FleetEdge
-          </div>
-          <div className="prov-sub">{sub}</div>
-        </div>
-        {accounts.length > 0 && (
-          <button
-            type="button"
-            className="btn btn--sm btn--ghost"
-            onClick={() => onAction('connectAccount')}
-          >
-            <IconPlus /> Add
-          </button>
-        )}
-      </header>
-
-      {accounts.length === 0 ? (
-        <div className="prov-empty">
-          <ol className="prov-steps">
-            <li>Open FleetEdge and sign in.</li>
-            <li>Press Connect.</li>
-            <li>FleetEdge confirms, then closes by itself.</li>
-          </ol>
-          <div className="prov-actions">
-            <button
-              type="button"
-              className="btn btn--secondary"
-              onClick={() => onAction('openFleetEdge')}
-            >
-              Open FleetEdge
-            </button>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => onAction('connectAccount')}
-            >
-              Connect
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="prov-rows">
-            {accounts.map((a, i) => (
-              <FleetEdgeAccountRow
-                key={a.accountId}
-                account={a}
-                onAction={onAction}
-                style={{ '--i': i }}
-              />
-            ))}
-          </div>
-          <footer className="prov-foot">
-            <span className="prov-foot-note">{syncNote}</span>
-            <button
-              type="button"
-              className="btn btn--sm btn--secondary"
-              disabled={!hasActive || pulling}
-              title={hasActive ? undefined : 'Reconnect an account first'}
-              onClick={() => onAction('pullNow')}
-            >
-              <IconSync className={pulling ? 'spin' : ''} /> {pulling ? 'Syncing' : 'Sync now'}
-            </button>
-          </footer>
-        </>
-      )}
-    </section>
-  );
-}
-
-// ── audit tasks ───────────────────────────────────────────────────────────────
-
-function TaskStats({ metrics, style }) {
-  const m = metrics || {};
-  const waiting = (m.pending || 0) + (m.inProgress || 0);
-  const done = m.completed || 0;
-  const flagged = m.flagged || 0;
-  const noData = m.noData || 0;
-  const caughtUp = waiting === 0 && done > 0;
-
-  // Animated count-up values
-  const waitingVal = useCountUp(waiting);
-  const doneVal = useCountUp(done);
-  const flaggedVal = useCountUp(flagged);
-
-  return (
-    <section className="stats" aria-labelledby="stats-title" style={style}>
-      <div className="stats-head">
-        <span className="stats-title" id="stats-title">
-          Audit tasks
-        </span>
-        <span className={`stats-state${caughtUp ? ' stats-state--ok' : ''}`}>
-          {caughtUp ? 'All caught up' : waiting ? `${count(waiting)} to sync` : ''}
-        </span>
-      </div>
-      <div className="stats-grid">
-        <div className={`stat${waiting ? ' stat--warn' : ''}`}>
-          <div className="stat-value">{count(waitingVal)}</div>
-          <div className="stat-label">Waiting</div>
-        </div>
-        <div className="stat">
-          <div className="stat-value">{count(doneVal)}</div>
-          <div className="stat-label">Done</div>
-        </div>
-        <div className={`stat${flagged ? ' stat--crit' : ''}`}>
-          <div className="stat-value">{count(flaggedVal)}</div>
-          <div className="stat-label">Flagged</div>
-        </div>
-      </div>
-      {noData > 0 && (
-        <p className="stats-note">
-          {plural(noData, 'task has', 'tasks have')} no FleetEdge data yet.
-        </p>
-      )}
-    </section>
-  );
-}
+const plural = (n, one, many) => `${Number(n || 0).toLocaleString('en-IN')} ${n === 1 ? one : many}`;
 
 // ── sign in ───────────────────────────────────────────────────────────────────
 
@@ -354,7 +76,7 @@ function LoginView({ onAction, loading, error }) {
           className="btn btn--primary btn--block"
           disabled={loading || !id.trim() || !pw.trim()}
         >
-          {loading ? 'Signing in…' : 'Sign in'}
+          {loading ? 'Signing inΓÇª' : 'Sign in'}
         </button>
       </form>
       <div className="login-foot">Version {chrome.runtime.getManifest().version}</div>
@@ -362,7 +84,7 @@ function LoginView({ onAction, loading, error }) {
   );
 }
 
-// ── activity log ──────────────────────────────────────────────────────────────
+// ΓöÇΓöÇ activity log ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
 function LogsView({ logs, onAction }) {
   const sorted = useMemo(
@@ -419,7 +141,7 @@ function LogsView({ logs, onAction }) {
                   minute: '2-digit',
                   second: '2-digit',
                 })}
-                {log.module ? ` · ${log.module}` : ''}
+                {log.module ? ` ┬╖ ${log.module}` : ''}
               </span>
             </div>
           ))
@@ -429,7 +151,7 @@ function LogsView({ logs, onAction }) {
   );
 }
 
-// ── overlays ──────────────────────────────────────────────────────────────────
+// ΓöÇΓöÇ overlays ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
 function Toast({ toast }) {
   if (!toast) return null;
@@ -441,36 +163,6 @@ function Toast({ toast }) {
     >
       <span className="toast-dot" aria-hidden="true" />
       <span>{toast.message}</span>
-    </div>
-  );
-}
-
-function ExpiredBanner({ account, onAction, onDismiss, style }) {
-  const now = useNow();
-  const expiring = deriveStatus(account, now) === 'expiring';
-  return (
-    <div
-      className={`notice ${expiring ? 'notice--warn' : 'notice--crit'}`}
-      role="alert"
-      style={style}
-    >
-      <div className="notice-text">
-        <strong>{account.friendlyName}</strong>{' '}
-        {expiring ? 'stops syncing soon.' : 'has stopped syncing.'} Reconnect to keep its data
-        coming in.
-        <div className="notice-actions">
-          <button
-            type="button"
-            className={`btn btn--sm ${expiring ? 'btn--warn-soft' : 'btn--crit-soft'}`}
-            onClick={() => onAction('reconnectAccount', { accountId: account.accountId })}
-          >
-            Reconnect
-          </button>
-        </div>
-      </div>
-      <button type="button" className="notice-close" onClick={onDismiss} aria-label="Dismiss">
-        <IconClose />
-      </button>
     </div>
   );
 }
@@ -549,34 +241,30 @@ function ConfirmModal({ title, body, confirmLabel = 'Confirm', danger, onConfirm
 
 export default function Popup() {
   const [appState, setAppState] = useState(null);
-  const [view, setView] = useState('home');
+  const [view, setView] = useState('home'); // home | login | logs | account | connect
   const [logs, setLogs] = useState([]);
   const [toast, setToast] = useState(null);
   const [confirming, setConfirming] = useState(null);
-  // G-1: tab picker state — set when background returns needsTabPick:true
   const [tabPicker, setTabPicker] = useState(null); // { choices: [{tabId, fleetId, displayName}] }
   const [tabPickerSelected, setTabPickerSelected] = useState(null);
-  const [dismissedBanners, setDismissedBanners] = useState(new Set());
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [ialert, setIalert] = useState(undefined);
+  const [wheelseye, setWheelseye] = useState(undefined);
+  const [selected, setSelected] = useState(null); // { provider, id }
+  const [rename, setRename] = useState(null); // { value }
+  const [connectBusy, setConnectBusy] = useState(false);
   const toastTimer = useRef(null);
-  // Tracks whether the component is still mounted so async tasks can bail out
-  // before calling setState — avoids React "setState on unmounted" warnings and
-  // prevents a popup that was closed/reopened from rendering pre-close data.
   const mountedRef = useRef(true);
-  // View ref so refreshStatus can read the latest value without re-binding the
-  // interval on every navigation (was previously a stale-closure source).
+  // A ref, not state: two clicks in one tick must not both start a connect.
+  const pickBusyRef = useRef(false);
   const viewRef = useRef(view);
+  const screenRef = useRef(null);
+  const now = useNow();
+
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
-  // Home slides in only when coming back from the activity log, not on every open.
-  const [prevView, setPrevView] = useState(view);
-  const [backFromLogs, setBackFromLogs] = useState(false);
-  if (view !== prevView) {
-    setPrevView(view);
-    setBackFromLogs(prevView === 'logs' && view === 'home');
-  }
 
   const showToast = useCallback((message, kind = '') => {
     clearTimeout(toastTimer.current);
@@ -587,16 +275,27 @@ export default function Popup() {
   }, []);
 
   const refreshStatus = useCallback(async (signal) => {
-    try {
-      const res = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
-      if (signal?.aborted || !mountedRef.current) return;
-      if (!res) return; // SW restarting — leave previous state, retry next tick
+    const ask = async (type) => {
+      try {
+        return await chrome.runtime.sendMessage({ type });
+      } catch {
+        return null;
+      }
+    };
+    const [res, ia, we] = await Promise.all([
+      ask('GET_STATUS'),
+      ask('IALERT_STATUS'),
+      ask('WHEELSEYE_STATUS'),
+    ]);
+    if (signal?.aborted || !mountedRef.current) return;
+    if (res) {
       setAppState(res);
       if (res.authenticated && viewRef.current === 'login') setView('home');
       if (!res.authenticated) setView('login');
-    } catch {
-      /* SW not ready — will retry */
     }
+    // A provider that did not answer is shown as failed, never as "all good".
+    setIalert(ia || { error: 'No answer from the extension. Try again.' });
+    setWheelseye(we || { error: 'No answer from the extension. Try again.' });
   }, []);
 
   useEffect(() => {
@@ -612,6 +311,23 @@ export default function Popup() {
     };
   }, [refreshStatus]);
 
+  const clearSession = useCallback(() => {
+    resetTransientState({
+      setAppState,
+      setView,
+      setLogs,
+      setToast,
+      setConfirming,
+      setLoginLoading,
+      setLoginError,
+    });
+    setIalert(undefined);
+    setWheelseye(undefined);
+    setSelected(null);
+    setRename(null);
+    setTabPicker(null);
+  }, []);
+
   const onAction = useCallback(
     async (type, payload) => {
       try {
@@ -619,10 +335,7 @@ export default function Popup() {
           case 'login': {
             setLoginLoading(true);
             setLoginError('');
-            // Clear any leftover state from a previous user session before
-            // the new session's data arrives — prevents stale logs / banners.
             setLogs([]);
-            setDismissedBanners(new Set());
             const res = await chrome.runtime.sendMessage({ type: 'LOGIN', ...payload });
             if (!res) throw new Error('Service worker unavailable');
             if (res.error) {
@@ -636,16 +349,7 @@ export default function Popup() {
 
           case 'logout': {
             await chrome.runtime.sendMessage({ type: 'LOGOUT' });
-            resetTransientState({
-              setAppState,
-              setView,
-              setLogs,
-              setToast,
-              setConfirming,
-              setDismissedBanners,
-              setLoginLoading,
-              setLoginError,
-            });
+            clearSession();
             showToast('Signed out', 'ok');
             break;
           }
@@ -659,7 +363,6 @@ export default function Popup() {
               break;
             }
             showToast('Connecting to FleetEdge…');
-            // G-1: pass tabId if user already chose a tab from the picker.
             const connectMsg = { type: 'CONNECT_FLEETEDGE' };
             if (payload?.tabId) connectMsg.tabId = payload.tabId;
             const res = await chrome.runtime.sendMessage(connectMsg);
@@ -689,20 +392,14 @@ export default function Popup() {
               }
               await refreshStatus();
             } else if (res.needsTabPick) {
-              // G-1: Background found multiple tabs — surface a chooser modal.
               setTabPicker({ choices: res.choices || [] });
               setTabPickerSelected(res.choices?.[0]?.tabId ?? null);
             } else if (/No FleetEdge tab open/i.test(res.error || '')) {
               showToast('Open FleetEdge and sign in first. Opening it for you now.', 'err');
-              await chrome.tabs.create({ url: FLEETEDGE_URL });
+              await openConnectTab('fleetedge', FLEETEDGE_URL);
             } else {
               showToast(res.error || 'Connection failed', 'err');
             }
-            break;
-          }
-
-          case 'openFleetEdge': {
-            await chrome.tabs.create({ url: FLEETEDGE_URL });
             break;
           }
 
@@ -731,11 +428,6 @@ export default function Popup() {
               } else {
                 showToast('Reconnected ✓', 'ok');
               }
-              setDismissedBanners((prev) => {
-                const s = new Set(prev);
-                s.delete(accountId);
-                return s;
-              });
               await refreshStatus();
             } else {
               showToast(res.error || 'Reconnect failed', 'err');
@@ -744,8 +436,10 @@ export default function Popup() {
           }
 
           case 'disconnectAccount': {
-            const { accountId } = payload;
-            const res = await chrome.runtime.sendMessage({ type: 'DISCONNECT_ACCOUNT', accountId });
+            const res = await chrome.runtime.sendMessage({
+              type: 'DISCONNECT_ACCOUNT',
+              accountId: payload.accountId,
+            });
             if (res.success) {
               showToast('Account disconnected', 'ok');
               await refreshStatus();
@@ -753,9 +447,36 @@ export default function Popup() {
             break;
           }
 
+          case 'ialertUnlink': {
+            const res = await chrome.runtime.sendMessage({
+              type: 'IALERT_UNLINK',
+              accountId: payload.accountId,
+            });
+            if (res?.success) {
+              showToast('iALERT account disconnected', 'ok');
+              await refreshStatus();
+            } else showToast(res?.error || 'Could not disconnect', 'err');
+            break;
+          }
+
+          case 'wheelseyeUnlink': {
+            const res = await chrome.runtime.sendMessage({
+              type: 'WHEELSEYE_UNLINK',
+              accountId: payload.accountId,
+            });
+            if (res?.success) {
+              showToast('WheelsEye account disconnected', 'ok');
+              await refreshStatus();
+            } else showToast(res?.error || 'Could not disconnect', 'err');
+            break;
+          }
+
           case 'renameAccount': {
-            const { accountId, friendlyName } = payload;
-            await chrome.runtime.sendMessage({ type: 'RENAME_ACCOUNT', accountId, friendlyName });
+            await chrome.runtime.sendMessage({
+              type: 'RENAME_ACCOUNT',
+              accountId: payload.accountId,
+              friendlyName: payload.friendlyName,
+            });
             await refreshStatus();
             break;
           }
@@ -769,6 +490,25 @@ export default function Popup() {
             } else {
               showToast(res.error || 'Pull failed', 'err');
             }
+            break;
+          }
+
+          case 'ialertConnect': {
+            const res = await chrome.runtime.sendMessage({ type: 'IALERT_ENABLE' });
+            const { text, kind } = describeIalertConnect(res);
+            showToast(text, kind);
+            await refreshStatus();
+            break;
+          }
+
+          case 'wheelseyeConnect': {
+            const res = await chrome.runtime.sendMessage({
+              type: 'WHEELSEYE_ENABLE',
+              fresh: payload?.fresh === true,
+            });
+            const { text, kind } = describeWheelseyeConnect(res);
+            showToast(text, kind);
+            await refreshStatus();
             break;
           }
 
@@ -787,6 +527,8 @@ export default function Popup() {
 
           case 'viewHome':
             setView('home');
+            setSelected(null);
+            setRename(null);
             break;
 
           case 'clearLogs':
@@ -810,31 +552,12 @@ export default function Popup() {
               confirmLabel: 'Clear everything',
               danger: true,
               run: async () => {
-                try {
-                  const res = await chrome.runtime.sendMessage({ type: 'CLEAR_ALL' });
-                  if (!res?.success) {
-                    throw new Error(res?.error || 'Failed to clear data');
-                  }
-                  resetTransientState({
-                    setAppState,
-                    setView,
-                    setLogs,
-                    setToast,
-                    setConfirming,
-                    setDismissedBanners,
-                    setLoginLoading,
-                    setLoginError,
-                  });
-                  showToast('All data cleared', 'ok');
-                } catch (err) {
-                  showToast(err?.message || 'Failed to clear data', 'err');
-                }
+                const res = await chrome.runtime.sendMessage({ type: 'CLEAR_ALL' });
+                if (!res?.success) throw new Error(res?.error || 'Failed to clear data');
+                clearSession();
+                showToast('All data cleared', 'ok');
               },
             });
-            break;
-
-          case 'dismissBanner':
-            setDismissedBanners((prev) => new Set([...prev, payload?.accountId]));
             break;
 
           default:
@@ -846,10 +569,159 @@ export default function Popup() {
         if (type === 'login') setLoginLoading(false);
       }
     },
-    [refreshStatus, showToast]
+    [clearSession, refreshStatus, showToast]
   );
 
-  // ── loading splash ───────────────────────────────────────────────────────
+  const model = useMemo(
+    () =>
+      buildAccountsModel({
+        fleetEdge: appState?.fleetEdge ?? { accounts: [] },
+        ialert,
+        wheelseye,
+        now,
+      }),
+    [appState, ialert, wheelseye, now]
+  );
+
+  const account = selected
+    ? model.accounts.find((a) => a.provider === selected.provider && a.id === selected.id)
+    : null;
+
+  const goHome = useCallback(() => {
+    setView('home');
+    setSelected(null);
+    setRename(null);
+  }, []);
+
+  // The account can vanish under us (disconnected, or the portal dropped it).
+  useEffect(() => {
+    if (view === 'account' && selected && !account) goHome();
+  }, [view, selected, account, goHome]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || confirming || tabPicker) return;
+      if (view === 'account' || view === 'connect' || view === 'logs') goHome();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [view, confirming, tabPicker, goHome]);
+
+  // A new screen starts at its own top, for keyboard and screen reader users.
+  useEffect(() => {
+    screenRef.current?.focus();
+  }, [view, selected?.id]);
+
+  const onFix = useCallback(
+    (acc) => {
+      if (acc.provider === 'fleetedge') {
+        onAction('reconnectAccount', { accountId: acc.id });
+        return;
+      }
+      if (acc.provider === 'ialert') {
+        onAction('ialertConnect');
+        return;
+      }
+      // WheelsEye has no refresh, so reconnecting starts from a clean sign-in —
+      // and that signs this browser out of WheelsEye first. Without `fresh`, a
+      // tab already signed in as another account would relink that one instead.
+      setConfirming({
+        title: 'Reconnect WheelsEye?',
+        body: 'This signs this browser out of WheelsEye first, then opens it so you can sign in again. Accounts already connected keep working.',
+        confirmLabel: 'Reconnect',
+        run: () => onAction('wheelseyeConnect', { fresh: true }),
+      });
+    },
+    [onAction]
+  );
+
+  const startConnect = useCallback(
+    (run) => {
+      if (pickBusyRef.current) return;
+      pickBusyRef.current = true;
+      setConnectBusy(true);
+      Promise.resolve(run()).finally(() => {
+        pickBusyRef.current = false;
+        if (mountedRef.current) setConnectBusy(false);
+      });
+    },
+    []
+  );
+
+  const onPick = useCallback(
+    (provider, granted) => {
+      if (provider === 'fleetedge') {
+        if (!granted) {
+          showToast('Permission denied — allow access to the fleet portal', 'err');
+          return;
+        }
+        startConnect(() => onAction('connectAccount'));
+        return;
+      }
+      const already = model.accounts.some((a) => a.provider === provider);
+      if (!already) {
+        startConnect(() =>
+          onAction(provider === 'ialert' ? 'ialertConnect' : 'wheelseyeConnect', { fresh: false })
+        );
+        return;
+      }
+      setConfirming({
+        title:
+          provider === 'ialert'
+            ? 'Connect another iALERT account?'
+            : 'Connect another WheelsEye account?',
+        body:
+          provider === 'ialert'
+            ? 'We open iALERT so you can sign in with the other account. Accounts already connected keep working.'
+            : 'This clears the WheelsEye sign-in saved in this browser and opens WheelsEye so you can sign in with the other account. Accounts already connected keep working.',
+        confirmLabel: 'Connect',
+        run: () =>
+          onAction(provider === 'ialert' ? 'ialertConnect' : 'wheelseyeConnect', {
+            fresh: provider === 'wheelseye',
+          }),
+      });
+    },
+    [model, onAction, showToast, startConnect]
+  );
+
+  const onDisconnect = useCallback(
+    (acc) => {
+      setConfirming({
+        title: `Disconnect ${acc.name}?`,
+        body: 'GNB stops receiving its trucks. You can connect it again at any time.',
+        confirmLabel: 'Disconnect',
+        danger: true,
+        run: () =>
+          onAction(
+            acc.provider === 'fleetedge'
+              ? 'disconnectAccount'
+              : acc.provider === 'ialert'
+                ? 'ialertUnlink'
+                : 'wheelseyeUnlink',
+            { accountId: acc.id }
+          ),
+      });
+    },
+    [onAction]
+  );
+
+  const toastEl = <Toast toast={toast} />;
+  const confirmEl = confirming ? (
+    <ConfirmModal
+      {...confirming}
+      onConfirm={async () => {
+        const run = confirming.run;
+        setConfirming(null);
+        try {
+          await run?.();
+        } catch (err) {
+          showToast(err?.message || 'Action failed', 'err');
+        }
+      }}
+      onCancel={() => setConfirming(null)}
+    />
+  ) : null;
+
   if (appState === null) {
     return (
       <div className="gnb-popup">
@@ -858,49 +730,27 @@ export default function Popup() {
     );
   }
 
-  // ── sign in ──────────────────────────────────────────────────────────────
   if (!appState.authenticated || view === 'login') {
     return (
       <div className="gnb-popup">
         <LoginView onAction={onAction} loading={loginLoading} error={loginError} />
-        <Toast toast={toast} />
+        {toastEl}
       </div>
     );
   }
 
-  // ── activity log ─────────────────────────────────────────────────────────
   if (view === 'logs') {
     return (
       <div className="gnb-popup">
         <div className="view-wrapper view-wrapper--logs view-wrapper--enter-right">
           <LogsView logs={logs} onAction={onAction} />
         </div>
-        <Toast toast={toast} />
-        {confirming && (
-          <ConfirmModal
-            {...confirming}
-            onConfirm={async () => {
-              const run = confirming.run;
-              setConfirming(null);
-              try {
-                await run?.();
-              } catch (err) {
-                showToast(err?.message || 'Action failed', 'err');
-              }
-            }}
-            onCancel={() => setConfirming(null)}
-          />
-        )}
+        {toastEl}
+        {confirmEl}
       </div>
     );
   }
 
-  // ── home ─────────────────────────────────────────────────────────────────
-  const fe = appState.fleetEdge || { accounts: [], pull: {} };
-  const accounts = fe.accounts || [];
-  const expiredAcc = accounts.find(
-    (a) => !dismissedBanners.has(a.accountId) && deriveStatus(a, Date.now()) === 'expired'
-  );
   const userName = (appState.user?.name || '').trim();
   const role = String(appState.user?.role || '')
     .toLowerCase()
@@ -917,85 +767,67 @@ export default function Popup() {
             {role ? ` · ${role.charAt(0).toUpperCase()}${role.slice(1)}` : ''}
           </div>
         </div>
-        <span className="gnb-avatar" aria-hidden="true">
-          {(userName || 'U').charAt(0).toUpperCase()}
-        </span>
-        <button
-          type="button"
-          className="gnb-icon-btn"
-          title="Sign out"
-          aria-label="Sign out"
-          onClick={() => onAction('logout')}
-        >
-          <IconLogout />
-        </button>
+        <RowMenu
+          label="Menu: activity, sign out, reset"
+          items={[
+            { label: 'Activity log', onSelect: () => onAction('viewLogs') },
+            { label: 'Reset extension', danger: true, onSelect: () => onAction('clearData') },
+            { label: 'Sign out', onSelect: () => onAction('logout') },
+          ]}
+        />
       </header>
 
-      <main className="gnb-body">
-        <div className={`view-wrapper${backFromLogs ? ' view-wrapper--enter-left' : ''}`}>
-          {expiredAcc && (
-            <ExpiredBanner
-              account={expiredAcc}
-              onAction={onAction}
-              onDismiss={() => onAction('dismissBanner', { accountId: expiredAcc.accountId })}
-              style={{ '--i': 0 }}
-            />
-          )}
-
-          <FleetEdgeCard
-            accounts={accounts}
-            pull={fe.pull || {}}
-            onAction={onAction}
-            style={{ '--i': expiredAcc ? 1 : 0 }}
+      <main className="gnb-body gnb-body--flat" ref={screenRef} tabIndex={-1}>
+        {view === 'account' && account ? (
+          <AccountScreen
+            account={account}
+            now={now}
+            onBack={goHome}
+            onFix={onFix}
+            onCheckNow={() => onAction('pullNow')}
+            onDisconnect={onDisconnect}
+            onRenameStart={() => setRename({ value: account.name })}
+            rename={
+              rename
+                ? {
+                    open: true,
+                    value: rename.value,
+                    onChange: (value) => setRename({ value }),
+                    onSave: () => {
+                      const name = rename.value.trim() || account.name;
+                      setRename(null);
+                      onAction('renameAccount', { accountId: account.id, friendlyName: name });
+                    },
+                    onCancel: () => setRename(null),
+                  }
+                : null
+            }
           />
-
-          <IalertSection
-            showToast={showToast}
-            confirm={setConfirming}
-            style={{ '--i': expiredAcc ? 2 : 1 }}
+        ) : view === 'connect' ? (
+          <ConnectScreen
+            onBack={goHome}
+            onPick={onPick}
+            onError={(message) => showToast(message, 'err')}
+            busy={connectBusy}
           />
-
-          <WheelseyeSection
-            showToast={showToast}
-            confirm={setConfirming}
-            style={{ '--i': expiredAcc ? 3 : 2 }}
+        ) : (
+          <HomeScreen
+            summary={model.summary}
+            accounts={model.accounts}
+            now={now}
+            tasks={appState.metrics}
+            onOpenAccount={(acc) => {
+              setSelected({ provider: acc.provider, id: acc.id });
+              setView('account');
+            }}
+            onFix={onFix}
+            onConnect={() => setView('connect')}
           />
-
-          {accounts.length > 0 && (
-            <TaskStats metrics={appState.metrics} style={{ '--i': expiredAcc ? 4 : 3 }} />
-          )}
-        </div>
+        )}
       </main>
 
-      <footer className="gnb-footer">
-        <button
-          type="button"
-          className="btn btn--sm btn--ghost"
-          onClick={() => onAction('viewLogs')}
-        >
-          <IconList /> Activity log
-        </button>
-        <button
-          type="button"
-          className="btn btn--sm btn--ghost danger"
-          onClick={() => onAction('clearData')}
-        >
-          Reset extension
-        </button>
-      </footer>
-
-      <Toast toast={toast} />
-      {confirming && (
-        <ConfirmModal
-          {...confirming}
-          onConfirm={() => {
-            confirming.run?.();
-            setConfirming(null);
-          }}
-          onCancel={() => setConfirming(null)}
-        />
-      )}
-      {/* G-1: Tab picker — shown when multiple FleetEdge tabs are open */}
+      {toastEl}
+      {confirmEl}
       {tabPicker && (
         <div className="modal-backdrop" onClick={() => setTabPicker(null)}>
           <div

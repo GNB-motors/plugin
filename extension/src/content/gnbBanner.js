@@ -200,8 +200,8 @@ const CARD_CSS = `
 .btn[data-primary='true'] { border: 0; background: #1f5ae0; color: #fff; }
 .btn:focus-visible { outline: 2px solid #1f5ae0; outline-offset: 2px; }
 .head { display: none; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; }
-.head .mini { display: block; font-weight: 600; }
-.head .expand { flex: none; }
+.head .mini { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.head .expand { position: static; flex: none; }
 .wrap[data-minimised='true'] { width: auto; }
 .wrap[data-minimised='true'] .art,
 .wrap[data-minimised='true'] .body { display: none; }

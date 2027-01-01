@@ -228,6 +228,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 function connectForDrop(provider, accountId) {
   if (provider === 'fleetedge') return reconnectFleetEdgeAccount(accountId);
   if (provider === 'ialert') return connectIalert();
+  // Reconnect from a notification must not reuse a signed-in WheelsEye session
+  // belonging to another account, so it always starts a clean sign-in.
+  if (provider === 'wheelseye') return connectWheelseye({ fresh: true });
   return connectWheelseye();
 }
 chrome.notifications?.onButtonClicked?.addListener?.((id, buttonIndex) => {
@@ -331,25 +334,31 @@ async function handleMessage(message, sender) {
           : Promise.resolve(cachedFe),
       ]);
 
+      // A failed backend status must not be reported as "0 of everything".
+      const metrics = backendStatus
+        ? {
+            pending: backendStatus.pending ?? 0,
+            inProgress: backendStatus.inProgress ?? 0,
+            completed: backendStatus.completed ?? 0,
+            flagged: backendStatus.flagged ?? 0,
+            noData: backendStatus.noData ?? 0,
+          }
+        : null;
+
       return {
         authenticated: !!store.authToken,
         user: store.authUser || null,
         backendUrl: store.backendUrl || null,
         fleetEdge: {
           accounts: feStatus.accounts || [],
+          error: feStatus.error || null,
           pull: {
             lastRunAt: feStatus.pull?.lastRunAt || backendStatus?.pullStatus?.lastRunAt || null,
             nextRunAt: feStatus.pull?.nextRunAt || backendStatus?.pullStatus?.nextRunAt || null,
             pullingNow: (backendStatus?.inProgress ?? 0) > 0,
           },
         },
-        metrics: {
-          pending: backendStatus?.pending ?? 0,
-          inProgress: backendStatus?.inProgress ?? 0,
-          completed: backendStatus?.completed ?? 0,
-          flagged: backendStatus?.flagged ?? 0,
-          noData: backendStatus?.noData ?? 0,
-        },
+        metrics,
         backendStatus,
       };
     }

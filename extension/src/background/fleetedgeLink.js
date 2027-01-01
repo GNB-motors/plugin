@@ -697,6 +697,7 @@ async function _getFleetEdgeStatusInner() {
     return {
       accounts: store.fleetEdgeAccounts || [],
       pull: store.fleetEdgePull || {},
+      error: 'Could not check FleetEdge. Showing the last known status.',
     };
   }
 }
