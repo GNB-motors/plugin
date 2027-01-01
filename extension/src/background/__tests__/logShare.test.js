@@ -78,7 +78,9 @@ describe('logShare', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, opts] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://api.test/api/extension/telemetry/ingest');
+    // The stored backendUrl (api.test) must not be able to redirect the logs.
+    expect(url).not.toContain('api.test');
+    expect(url).toMatch(/\/api\/extension\/telemetry\/ingest$/);
     expect(opts.headers.Authorization).toBe('Bearer tok');
     const events = JSON.parse(opts.body).events;
     expect(events).toHaveLength(2);
@@ -224,6 +226,19 @@ describe('logShare', () => {
     await running;
 
     expect(store.logShare).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('Stop between two smaller retries sends nothing more', async () => {
+    const { logStore, logShare, store } = await setup();
+    await logStore.add(rows(100));
+    store.logShare = { until: Date.now() + DAY, lastId: 0, sent: 0 };
+    const fetchMock = vi.fn(async () => {
+      delete store.logShare;
+      return status(413);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await logShare.tick();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

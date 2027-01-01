@@ -119,6 +119,24 @@ describe('log sharing messages', () => {
     vi.unstubAllGlobals();
   });
 
+  it('a sign-in ends sharing and clears the previous user\'s log, but keeps your own', async () => {
+    const { send, logShare } = await setup();
+    const api = await import('../backendApi.js');
+    const { clearLogs } = await import('../logger.js');
+    const login = { type: 'LOGIN', emailOrMobile: 'a', password: 'b' };
+    chrome.storage.local.get.mockResolvedValue({ logOwner: 'user-a' });
+
+    api.login.mockResolvedValue({ user: { _id: 'user-a' } });
+    await send(login, { id: 'ext-id' });
+    expect(logShare.stop).toHaveBeenCalledTimes(1);
+    expect(clearLogs).not.toHaveBeenCalled();
+
+    api.login.mockResolvedValue({ user: { _id: 'user-b' } });
+    await send(login, { id: 'ext-id' });
+    expect(logShare.stop).toHaveBeenCalledTimes(2);
+    expect(clearLogs).toHaveBeenCalledTimes(1);
+  });
+
   it('starts sharing for our own popup page', async () => {
     const { send, logShare } = await setup();
     const res = await send({ type: 'LOG_SHARE_START' }, { id: 'ext-id' });

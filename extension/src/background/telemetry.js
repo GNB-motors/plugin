@@ -394,8 +394,8 @@ async function shipToBackend() {
 
   const batch = shipQueue.splice(0, config.TELEMETRY_SHIP_BATCH_SIZE);
   try {
-    const store = await getStorage(['backendUrl', 'authToken', ENV_KEY]);
-    const baseUrl = store.backendUrl || config.BACKEND_BASE_URL;
+    const store = await getStorage(['authToken', ENV_KEY]);
+    const baseUrl = config.BACKEND_BASE_URL;
     const token = store.authToken;
 
     if (!token) {

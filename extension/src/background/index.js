@@ -299,6 +299,13 @@ async function handleMessage(message, sender) {
       if (!emailOrMobile || !password) throw new Error('Email/mobile and password are required');
       tlog.info('Login requested');
       const result = await login(emailOrMobile, password);
+      // Consent and logs belong to one person: a new sign-in never inherits a
+      // sharing window, and a different user starts with an empty log.
+      await logShare.stop();
+      const userId = String(result.user?._id || result.user?.id || '');
+      const { logOwner } = await getStorage(['logOwner']);
+      if (!userId || logOwner !== userId) await clearLogs();
+      await setStorage({ logOwner: userId });
       // Fire-and-forget status check (getCached handles errors internally)
       getCachedFleetEdgeStatus().catch(() => {});
       return { success: true, user: result.user };

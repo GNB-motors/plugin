@@ -17,6 +17,7 @@ const BATCH_ROWS = 100;
 const MAX_REQUESTS = 10;
 
 let busy = false;
+let inFlight = null; // AbortController of the batch being sent
 
 async function readState() {
   const store = await getStorage([KEY]);
@@ -34,9 +35,13 @@ function saveState(state) {
  * (or sign out) while a batch is in flight; saving blindly would turn sharing
  * back on.
  */
-async function saveProgress(state) {
+async function stillOn(state) {
   const current = await readState();
-  if (!current || current.until !== state.until) return false;
+  return !!current && current.until === state.until && Date.now() < state.until;
+}
+
+async function saveProgress(state) {
+  if (!(await stillOn(state))) return false;
   await saveState(state);
   return true;
 }
@@ -64,6 +69,7 @@ export async function start() {
 
 export async function stop() {
   await removeStorage([KEY]);
+  inFlight?.abort();
   clearAlarm();
   return { success: true };
 }
@@ -112,6 +118,7 @@ function toEvent(row, version) {
 
 async function post(url, token, events) {
   const controller = new AbortController();
+  inFlight = controller;
   const timer = setTimeout(() => controller.abort(), config.FETCH_TIMEOUT_MS);
   try {
     return await fetch(url, {
@@ -124,6 +131,7 @@ async function post(url, token, events) {
     return null;
   } finally {
     clearTimeout(timer);
+    if (inFlight === controller) inFlight = null;
   }
 }
 
@@ -138,7 +146,7 @@ async function runTick() {
     return;
   }
 
-  const store = await getStorage(['authToken', 'backendUrl']);
+  const store = await getStorage(['authToken']);
   const token = store?.authToken;
   if (!token) {
     await stop();
@@ -146,7 +154,7 @@ async function runTick() {
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
-  const baseUrl = store.backendUrl || config.BACKEND_BASE_URL;
+  const baseUrl = config.BACKEND_BASE_URL;
   const url = `${baseUrl}${config.API_PREFIX}${config.TELEMETRY_BACKEND_ENDPOINT}`;
   const version = extensionVersion();
 
@@ -154,6 +162,7 @@ async function runTick() {
   for (let requests = 0; requests < MAX_REQUESTS; requests++) {
     const rows = await readLogs({ afterId: state.lastId, limit: size });
     if (rows.length === 0) return;
+    if (!(await stillOn(state))) return;
 
     const res = await post(url, token, rows.map((row) => toEvent(row, version)));
     if (!res) return; // offline or timed out: try again on the next tick

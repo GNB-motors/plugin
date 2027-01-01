@@ -74,6 +74,22 @@ describe('redactText', () => {
     }
   );
 
+  it.each(['919876543210', '09876543210', '98765 43210', '987-654-3210', '+91-98765-43210'])(
+    'removes the phone number %s',
+    (n) => expect(redactText(`call ${n} now`)).toBe(`call ${REDACTED} now`)
+  );
+
+  it('handles escaped JSON, escaped quotes and url-safe base64', () => {
+    expect(redactText(JSON.stringify(JSON.stringify({ name: 'Ajit Singh' })))).not.toMatch(/Ajit|Singh/);
+    expect(redactText(JSON.stringify({ password: 'ab"cd-rest' }))).not.toMatch(/rest/);
+    expect(redactText('sid a1B2c3D4-e5F6g7H8_i9J0k1L2-m3N4o5P6')).toBe(`sid ${REDACTED}`);
+  });
+
+  it('keeps counts beside dates, ms timestamps and ids with long digit runs', () => {
+    const line = '64 2027-01-01 at 1798775319063 id 507f9876543210cd79943901';
+    expect(redactText(line)).toBe(line);
+  });
+
   it('truncates very long text', () => {
     const out = redactText('x'.repeat(5000));
     expect(out.length).toBeLessThanOrEqual(1901);

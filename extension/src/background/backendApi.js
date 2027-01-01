@@ -82,8 +82,9 @@ export async function login(emailOrMobile, password) {
     authUser: user,
   });
 
-  logger.info(`Logged in as ${user?.name || 'unknown'} (${user?.role || 'unknown'})`);
-  bTel.info('Login successful', { user: user?.name, role: user?.role });
+  // No name here: the log can be shared with GNB.
+  logger.info(`Logged in (${user?.role || 'unknown role'})`);
+  bTel.info('Login successful', { role: user?.role });
   bTel.perfEnd('login');
   return { token, user };
 }
