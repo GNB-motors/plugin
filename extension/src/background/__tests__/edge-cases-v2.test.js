@@ -121,7 +121,7 @@ describe('backendApi — v2 improvements', () => {
     const loginEvent = telemetryCalls.find((e) => e.msg === 'Login successful');
     expect(loginEvent).toBeDefined();
     expect(loginEvent.layer).toBe('BACKEND');
-    expect(loginEvent.extra).toMatchObject({ user: 'T', role: 'OWNER' });
+    expect(loginEvent.extra).toEqual({ role: 'OWNER' });
   });
 
   it('login records BACKEND telemetry on failure', async () => {

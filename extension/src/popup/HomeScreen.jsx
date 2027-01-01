@@ -33,12 +33,12 @@ function TasksLine({ tasks }) {
  * Home: the hero, one flat list of every account, the audit line and the
  * connect button. Stateless — everything comes in as props.
  */
-export default function HomeScreen({ summary, accounts, now, tasks, onOpenAccount, onFix, onConnect }) {
+export default function HomeScreen({ summary, accounts, now, tasks, onOpenAccount, onFix, onConnect, onHelp }) {
   const good = summary.kind === 'good';
   const rows = accounts || [];
   return (
     <>
-      <TruckHero good={good}>
+      <TruckHero good={good} warn={summary.brokenCount > 0}>
         <h1 className="hero-headline">{summary.headline}</h1>
         <p className="hero-lines">
           {summary.lines.map((line) => (
@@ -96,8 +96,11 @@ export default function HomeScreen({ summary, accounts, now, tasks, onOpenAccoun
       {tasks && summary.accountCount > 0 && <TasksLine tasks={tasks} />}
 
       <div className="home-foot">
-        <button type="button" className="btn btn--primary btn--block" onClick={onConnect}>
+        <button type="button" className="btn btn--primary home-connect" onClick={onConnect}>
           Connect an account
+        </button>
+        <button type="button" className="btn btn--secondary home-help" onClick={onHelp}>
+          Get help
         </button>
       </div>
     </>

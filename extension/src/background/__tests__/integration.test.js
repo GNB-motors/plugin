@@ -8,6 +8,7 @@
  * Removed: tokenCapture, fleetedgeApi, taskPoller, chrome.scripting,
  * chrome.webRequest — all FleetEdge work now happens on the backend.
  */
+import 'fake-indexeddb/auto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ─── Chrome stub (shared real storage) ───────────────────────────────────────

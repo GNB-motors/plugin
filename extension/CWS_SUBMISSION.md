@@ -26,18 +26,18 @@ Features
 • Live task status: pending, completed, failed, and flagged counts
 • On-demand "Pull from FleetEdge now" trigger
 • Automatic 24-hour token expiry handling
-• Local logs viewer for support and troubleshooting
+• "Get help": share your extension's activity log with the GNB team for 24 hours, then it stops by itself
 
 Permissions used
 • storage — saves your sign-in state and configuration locally
 • alarms — schedules a 2-minute background status refresh
-• notifications — alerts you when your fleet portal session expires
+• notifications — alerts you when an account on any of the three fleet portals (FleetEdge, iALERT, WheelsEye) stops sending data
 • browsingData — clears your fleet portal session data after linking, so the portal tab cannot invalidate the connection you just made (that site only)
 • Host access to api.app.gnbedge.in — your organization backend (HTTPS)
 • Fleet portal access — requested only when you click Connect Fleet Portal (optional permission, not granted at install)
 
 Privacy
-We don't sell or share your data. No analytics, no tracking, no third-party services. See the privacy policy linked below.
+We don't sell or share your data. No analytics, no tracking, no third-party services. The extension keeps an activity log in IndexedDB on your computer for 14 days. Redacted warnings and errors are always sent to GNB so we can keep the extension reliable. The full log is sent only after you press "Share with GNB for 24 hours", and sharing stops after 24 hours, on sign out, or when you reset the extension. See the privacy policy linked below.
 
 Support
 Questions: devayandewri@gmail.com

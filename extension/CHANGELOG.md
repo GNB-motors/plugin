@@ -2,6 +2,25 @@
 
 ---
 
+## [2027-01-01] — branch: feat/share-logs-on-request (manifest 0.0.0.8)
+
+- **Logs moved to IndexedDB.** 14 days, max 20,000 rows, redacted before a row is written. The old `chrome.storage.local.logs` key is removed on start. The Activity log screen is gone.
+- **Get help → Share with GNB for 24 hours.** Sends the stored log, then new rows, through the existing telemetry ingest endpoint. Stops after 24 h, on Stop sharing, on sign out and on reset. Off by default.
+- **Telemetry:** a batch the server rejects with 400 or 413 is dropped instead of being retried for ever.
+- Privacy policy and CWS text updated. New devDependency `fake-indexeddb`. No new permission.
+
+---
+
+## [2027-01-01] — branch: feat/popup-simple-home
+
+- **New popup.** One list of every account across FleetEdge, iALERT and WheelsEye, broken ones first with a Fix button, under a hero that says whether everything is sending data. An account with no new data for 24 h is shown as quiet, never as good. New account and connect screens replace the three provider sections.
+- **Guided sign-in tabs.** A tab GNB opened shows a small guide, then "connected" with a 5 s countdown and closes. Tabs the user opened are not touched (FleetEdge still closes its tabs after a link, as before). Closing never clears iALERT or WheelsEye data.
+- **Drop notifications for all three portals**, once per drop, with Reconnect / Later. iALERT and WheelsEye are now polled in the background too.
+- **Fix on WheelsEye starts a clean sign-in**, so a tab signed in to another account can't be linked by mistake.
+- A failed FleetEdge status call is now shown instead of passing the cached answer as fresh.
+
+---
+
 ## [2027-01-01] — branch: feat/wheelseye-add-account (no manifest version bump)
 
 - **Linking a WheelsEye account no longer needs WheelsEye's "Sign out".** A WheelsEye token is opaque and cannot be renewed, so signing out of WheelsEye to link another account also killed the first one (401 from that minute, its trucks dark — 26 and 27 Dec). **Connect** and **Add** now both fall back to a clean local sign-in: the extension clears WheelsEye's data in this browser only (`chrome.browsingData`, origin-scoped) and opens a new WheelsEye tab, so the other account signs in while the linked one keeps working. An open tab holding a complete session (token + oId) is still linked at once; a tab signed in to another account (token, no oId) is never asked to sign out. The popup's empty state offers "Use a different WheelsEye account" and warns against Sign out. No new permission, no token in storage or logs.
